@@ -580,6 +580,25 @@ pub struct Asker {
 /// Said by a Gemini voice: these words would wake the station in the middle of the answer.
 const NO_WAKE_WORDS: &str = "Никогда не произноси слова «Алиса» и «Яндекс»: они будят колонку.";
 
+/// `system` without the times of day in it ("09:41"). The instructions name the current time,
+/// and a session opened early, a minute before the question came, still suits the question.
+fn without_clock(system: &str) -> Vec<u8> {
+    let bytes = system.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if let &[h1, h2, b':', m1, m2, ..] = &bytes[i..]
+            && [h1, h2, m1, m2].iter().all(u8::is_ascii_digit)
+        {
+            i += 5;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    out
+}
+
 /// The instructions that go with each question.
 fn instructions(for_alice: bool) -> String {
     let date = clock::spoken_date(clock::now(), clock::local_offset());
@@ -884,7 +903,10 @@ impl Asker {
             eprintln!("ask: no early session for this question");
             return None;
         };
-        if warm.at.elapsed() > WARM_FOR || warm.voice != voice || warm.system != system {
+        if warm.at.elapsed() > WARM_FOR
+            || warm.voice != voice
+            || without_clock(&warm.system) != without_clock(system)
+        {
             eprintln!("ask: the early session is stale, opening another");
             warm.task.abort();
             return None;
@@ -1412,6 +1434,26 @@ async fn play(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The minute turns between the warm-up hint and the question: the early session still
+    /// serves it. Other instructions (another character, other rules) do not get it.
+    #[test]
+    fn an_early_session_outlives_the_minute() {
+        let then = "Сейчас у пользователя суббота, 13 декабря 2026, 09:59. Коротко.";
+        let now = "Сейчас у пользователя суббота, 13 декабря 2026, 10:00. Коротко.";
+        assert_eq!(without_clock(then), without_clock(now));
+        assert_ne!(
+            without_clock(then),
+            without_clock(&now.replace("Коротко", "Подробно"))
+        );
+        assert_eq!(
+            without_clock("в 7:30 и 12:345, «Ю»"),
+            "в 7:30 и 5, «Ю»".as_bytes()
+        );
+        let friend = talk_instructions("Вика", true, 0, "friend", "");
+        let tales = talk_instructions("Вика", true, 0, "storyteller", "");
+        assert_ne!(without_clock(&friend), without_clock(&tales));
+    }
 
     #[test]
     fn voices_fall_back_on_older_models() {
