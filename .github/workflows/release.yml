@@ -1,0 +1,128 @@
+# A release of the bot: when main gets the notes of the version in Cargo.toml
+# (docs/releases/v<version>.md), or by hand. The unit and end-to-end tests run, the bot is built
+# for Yandex Station Mini 1 (ARMv7, glibc 2.23) as scripts/build.sh builds it, and release
+# v<version> is published with the package and the notes. A version already released is left
+# as it is; a failing step publishes nothing.
+name: release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/releases/*.md'
+      - 'Cargo.toml'
+      - '.github/workflows/release.yml'
+      - 'scripts/package-arm.sh'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Test and build only, publish nothing'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+
+      - name: Plan
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::no version in Cargo.toml: $version"; exit 1; }
+          tag="v$version"
+          notes="docs/releases/$tag.md"
+          skip() { echo "$1"; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0; }
+          if [[ ! -f $notes ]]; then
+            [[ $EVENT == push ]] && skip "no $notes: $tag is not to be released yet"
+            echo "::error::no $notes: write the notes of $tag first"; exit 1
+          fi
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 && skip "$tag is already released"
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+            echo "::error::tag $tag exists without a release: delete the tag first"; exit 1
+          fi
+          { echo "skip=false"; echo "tag=$tag"; echo "notes=$notes"; } >> "$GITHUB_OUTPUT"
+          echo "to release: $tag"
+
+      - name: Cache the ARM toolchain
+        if: steps.plan.outputs.skip == 'false'
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
+        with:
+          path: ~/.cache/spotiya
+          key: arm-toolchain-${{ hashFiles('scripts/package-arm.sh') }}
+
+      - name: Rust
+        if: steps.plan.outputs.skip == 'false'
+        run: |
+          set -euo pipefail
+          channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --component rustfmt --component clippy --target armv7-unknown-linux-gnueabihf
+          rustc --version
+
+      - name: Unit tests
+        if: steps.plan.outputs.skip == 'false'
+        run: cargo test --locked
+
+      - name: End-to-end tests
+        if: steps.plan.outputs.skip == 'false'
+        run: |
+          set -uo pipefail
+          cargo build --locked
+          # The suites drive the bot with fake servers on timers: one that fails is run once more,
+          # its first log kept; failing twice fails the release.
+          suite() {
+            local work; work=$(mktemp -d)
+            timeout 300 python3 "$1" target/debug/soundiya-tg "$work" > "$work.log" 2>&1
+            local rc=$?
+            grep "^FAIL" "$work.log"
+            [[ $rc -eq 0 ]] && tail -n 1 "$work.log" | grep -q "all passed" && return 0
+            tail -n 40 "$work.log"; return 1
+          }
+          failed=()
+          for test in tests/e2e/*.py; do
+            if suite "$test"; then
+              echo "ok   $test"
+            elif echo "::warning::$test failed once, running it again" && suite "$test"; then
+              echo "ok   $test (second run)"
+            else
+              echo "FAIL $test"; failed+=("$test")
+            fi
+          done
+          [[ ${#failed[@]} -eq 0 ]] || { echo "::error::failed: ${failed[*]}"; exit 1; }
+
+      - name: Build for the station
+        if: steps.plan.outputs.skip == 'false'
+        env:
+          TAG: ${{ steps.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          bash scripts/package-arm.sh "dist/soundiya-tg-armv7-$TAG.tar.gz"
+          (cd dist && sha256sum "soundiya-tg-armv7-$TAG.tar.gz" > SHA256SUMS && cat SHA256SUMS)
+
+      - name: Publish
+        if: steps.plan.outputs.skip == 'false' && inputs.dry_run != true
+        env:
+          TAG: ${{ steps.plan.outputs.tag }}
+          NOTES: ${{ steps.plan.outputs.notes }}
+        run: |
+          set -euo pipefail
+          # The notes' first line is the title; the rest, the text.
+          title=$(head -n 1 "$NOTES" | sed 's/^#* *//')
+          tail -n +2 "$NOTES" | sed '/./,$!d' > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "${title:-$TAG}" --notes-file "$RUNNER_TEMP/notes.md" \
+            "dist/soundiya-tg-armv7-$TAG.tar.gz" dist/SHA256SUMS

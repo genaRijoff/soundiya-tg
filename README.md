@@ -52,14 +52,16 @@ Host station
     IdentityFile ~/.ssh/<твой ключ>
 ```
 
-## Сборка (WSL, 10–20 минут)
+## Готовые архивы или сборка
 
 ```powershell
 git clone https://github.com/genaRijoff/soundiya-tg.git
 cd soundiya-tg
-wsl -d Debian -- bash scripts/build.sh
+mkdir dist
 ```
-В `dist\` появятся `soundiya-mini1-bot-*.tar.gz` и `soundiya-tg-armv7-*.tar.gz`. Готовый `soundiya-mini1-bot-*.tar.gz` можно и просто скачать из релизов форка в `dist\`.
+**Без сборки:** скачай в `dist\` архив бота `soundiya-tg-armv7-v*.tar.gz` из [релизов бота](https://github.com/genaRijoff/soundiya-tg/releases/latest) и `soundiya-mini1-bot-*.tar.gz` из [релизов форка soundiya](https://github.com/genaRijoff/soundiya/releases). Их собирает GitHub Actions из кода этих репозиториев (с тестами); суммы SHA-256 — в `SHA256SUMS` рядом.
+
+**Или собери сам** (WSL, 10–20 минут): `wsl -d Debian -- bash scripts/build.sh` — в `dist\` появятся оба архива.
 
 ## Установка
 
@@ -79,7 +81,7 @@ powershell -ExecutionPolicy Bypass -File .\windows\install-soundiya-tg.ps1      
 | запустить / остановить / перезапустить | `/etc/init.d/S99soundiya-tg start` / `stop` / `restart` |
 | лог | `tail -f /tmp/soundiya-tg.log` |
 | заново ввести токен и id | `sh /data/opt/soundiya-tg/install.sh setup` |
-| обновить | собрать заново и снова `install-soundiya-tg.ps1` (настройки сохраняются) |
+| обновить | новый архив в `dist\` (скачать или собрать) и снова `install-soundiya-tg.ps1` (настройки сохраняются) |
 
 ## Удаление
 
@@ -203,6 +205,10 @@ powershell -ExecutionPolicy Bypass -File .\windows\install-soundiya-build.ps1 -R
 cargo test                                     # модульные
 cargo build && mkdir -p /tmp/e2e && for t in basic roles notify outage update voice admin speaker panel ask ask_keys talk youtube; do python3 tests/e2e/$t.py target/debug/soundiya-tg /tmp/e2e || break; done   # сквозные (подставные Telegram, GitHub, Gemini и soundiya)
 ```
+
+## Релиз
+
+Новая версия в `Cargo.toml` и её описание в `docs/releases/v<версия>.md` (первая строка — заголовок) → в `main`. Workflow `release` прогоняет все тесты, собирает armv7-архив (`scripts/package-arm.sh`, проверка glibc ≤ 2.23) и выпускает релиз `v<версия>`. Уже выпущенную версию не трогает; вручную — Actions → release → Run workflow (с `dry_run` — только тесты и сборка).
 
 ## Спасибо
 
