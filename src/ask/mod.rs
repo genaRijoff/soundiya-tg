@@ -741,7 +741,7 @@ impl Asker {
     ) -> Result<Self, String> {
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(6))
-            .user_agent(concat!("soundiya-tg/", env!("CARGO_PKG_VERSION")))
+            .user_agent(format!("soundiya-tg/{}", crate::VERSION))
             .build()
             .map_err(|e| e.to_string())?;
         Ok(Asker {

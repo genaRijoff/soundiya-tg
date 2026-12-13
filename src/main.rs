@@ -6,6 +6,7 @@ mod ask;
 mod bot;
 mod config;
 mod panel;
+mod selfupdate;
 mod soundiya;
 mod speaker;
 mod telegram;
@@ -28,6 +29,13 @@ soundiya-tg — Telegram remote for soundiya
 
 Options: --config PATH (default /data/opt/soundiya-tg/config.json)
          --socket PATH (default /run/soundiya.control)";
+
+/// This build's version: Cargo.toml's, or the one the release workflow gives a test build
+/// ("0.1.20-test.3"), so that the release 0.1.20 is offered to it as an update.
+pub const VERSION: &str = match option_env!("SOUNDIYA_TG_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
 
 /// Exit code for a setup error (config, token): run.sh waits longer before the next try,
 /// so a wrong token does not hammer Telegram every few seconds.
@@ -59,7 +67,7 @@ fn main() -> ExitCode {
         Some("check") => check(config_path, socket),
         Some("gemini") => gemini(config_path, &rest),
         Some("version" | "--version") => {
-            println!("soundiya-tg {}", env!("CARGO_PKG_VERSION"));
+            println!("soundiya-tg {VERSION}");
             ExitCode::SUCCESS
         }
         None | Some("help" | "--help" | "-h") => {
@@ -245,7 +253,12 @@ fn run(config_path: PathBuf, socket: PathBuf) -> ExitCode {
         let config = config::Config::load(&config_path)?;
         let api = telegram::Api::new(&config.api, &config.token)?;
         let me = bot::wait_for_telegram(&api).await?;
-        eprintln!("bot: running as @{}", me.username.unwrap_or_default());
+        eprintln!(
+            "bot: {VERSION}, running as @{}",
+            me.username.unwrap_or_default()
+        );
+        // Reaching Telegram is the new version's word to the watchdog of a self-update.
+        let self_update = selfupdate::on_start(&config.install_dir);
         if let Err(e) = api.set_commands(view::COMMANDS).await {
             eprintln!("telegram: command menu: {e}");
         }
@@ -260,6 +273,9 @@ fn run(config_path: PathBuf, socket: PathBuf) -> ExitCode {
         let bot = Arc::new(bot::Bot::new(
             api, config, socket, seen, access, panel, asker,
         ));
+        if let Some(outcome) = self_update {
+            tokio::spawn(bot.clone().report_self_update(outcome));
+        }
         tokio::spawn(bot.clone().watch());
         tokio::spawn(bot.clone().watch_updates());
         tokio::spawn(bot.clone().watch_speaker());

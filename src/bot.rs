@@ -1,12 +1,14 @@
 //! Telegram updates in, soundiya commands out; a watcher keeps the player cards current.
 use crate::{
+    VERSION,
     access::{self, Access, Role},
     admin,
     config::{Config, VoiceFrom},
+    selfupdate,
     soundiya::{self, State},
     speaker,
     telegram::{Api, CallbackQuery, Error, Message, Update, User},
-    updates::{self, GitHub, Release, Seen},
+    updates::{self, BotRelease, GitHub, Release, Seen},
     view, voice,
 };
 use std::{
@@ -2244,9 +2246,18 @@ impl Bot {
         (release, issue)
     }
 
+    async fn fetch_bot_release(&self) -> Option<BotRelease> {
+        self.github
+            .as_ref()?
+            .bot_latest()
+            .await
+            .map_err(|e| eprintln!("updates: the bot's latest release: {e}"))
+            .ok()
+    }
+
     /// Tells the users what is new since the last check; the very first check only takes note.
     async fn check_updates(&self) {
-        let (release, issue) = self.fetch_updates().await;
+        let ((release, issue), bot) = tokio::join!(self.fetch_updates(), self.fetch_bot_release());
         let first = Seen::load(&self.seen_path).is_none();
         let mut seen = Seen::load(&self.seen_path).unwrap_or_default();
         let news = updates::news(
@@ -2255,12 +2266,28 @@ impl Bot {
             issue.as_ref(),
             self.config.watch_issue,
         );
+        // Offered only where the button works.
+        let bot_news = updates::bot_news(&seen, bot.as_ref(), VERSION)
+            .filter(|_| selfupdate::installed(&self.config.install_dir));
         if !first {
             for &user in &self.config.users {
                 if let Some(r) = &news.release {
-                    let (text, keyboard) = release_offer(r);
+                    let (text, buttons) = release_offer(r);
+                    let keyboard = serde_json::json!({ "inline_keyboard": [buttons] });
                     if let Err(e) = self.api.send(user, &text, Some(keyboard), false).await {
                         eprintln!("telegram: release news: {e}");
+                    }
+                }
+                if let Some(r) = &bot_news {
+                    let text = format!(
+                        "🆕 Новая версия бота: <a href=\"{}\">{}</a> (сейчас {})",
+                        view::esc(&r.url),
+                        view::esc(version_of(&r.tag)),
+                        view::esc(VERSION)
+                    );
+                    let keyboard = serde_json::json!({ "inline_keyboard": [bot_buttons(&r.tag)] });
+                    if let Err(e) = self.api.send(user, &text, Some(keyboard), false).await {
+                        eprintln!("telegram: bot release news: {e}");
                     }
                 }
                 if let Some(text) = &news.issue {
@@ -2269,6 +2296,7 @@ impl Bot {
             }
         }
         updates::remember(&mut seen, release.as_ref(), issue.as_ref());
+        updates::remember_bot(&mut seen, bot.as_ref());
         seen.save(&self.seen_path);
     }
 
@@ -2281,7 +2309,7 @@ impl Bot {
                 )
                 .await;
         }
-        let (release, issue) = self.fetch_updates().await;
+        let ((release, issue), bot) = tokio::join!(self.fetch_updates(), self.fetch_bot_release());
         let build = match self.state().await {
             Ok(_) => "сборка с STATE (для бота)",
             Err(e) if e.contains("STATE") => "без STATE — очередь и карточка в боте не работают",
@@ -2304,21 +2332,38 @@ impl Bot {
             None if self.config.watch_issue > 0 => text += "📌 Issue: не удалось проверить\n",
             None => {}
         }
+        let mut rows = Vec::new();
         match &release {
             Some(r) => {
-                let (offer, keyboard) = release_offer(r);
-                text += &format!("\n{offer}");
-                if let Err(e) = self.api.send(chat, &text, Some(keyboard), true).await {
-                    eprintln!("telegram: updates status: {e}");
+                let (offer, buttons) = release_offer(r);
+                text += &format!("\n{offer}\n");
+                rows.push(buttons);
+            }
+            None => text += "\nРелизы soundiya: GitHub сейчас недоступен, попробуй позже.\n",
+        }
+        text += &format!("\n🤖 Бот: {}", view::esc(VERSION));
+        match &bot {
+            Some(r) if selfupdate::newer(&r.tag, VERSION) => {
+                text += &format!(
+                    " → 🆕 <a href=\"{}\">{}</a>",
+                    view::esc(&r.url),
+                    view::esc(version_of(&r.tag))
+                );
+                if selfupdate::installed(&self.config.install_dir) {
+                    rows.push(bot_buttons(&r.tag));
+                } else {
+                    text += &format!(
+                        "\nКнопкой не обновить: бот запущен не из {}.",
+                        view::esc(&self.config.install_dir)
+                    );
                 }
             }
-            None => {
-                self.reply(
-                    chat,
-                    &(text + "\nGitHub сейчас недоступен, попробуй позже."),
-                )
-                .await
-            }
+            Some(_) => text += ", это последняя версия.",
+            None => text += ". Его релизы сейчас не проверить.",
+        }
+        let keyboard = (!rows.is_empty()).then(|| serde_json::json!({ "inline_keyboard": rows }));
+        if let Err(e) = self.api.send(chat, &text, keyboard, true).await {
+            eprintln!("telegram: updates status: {e}");
         }
     }
 
@@ -2331,7 +2376,19 @@ impl Bot {
     ) {
         let (action, tag) = value.split_once(':').unwrap_or((value, ""));
         match action {
-            "s" | "i" if !updates::valid_tag(tag) => self.answer(query, "").await,
+            "s" | "i" | "b" | "k" if !updates::valid_tag(tag) => self.answer(query, "").await,
+            "k" => {
+                let mut seen = Seen::load(&self.seen_path).unwrap_or_default();
+                seen.bot_skipped = Some(tag.to_owned());
+                seen.save(&self.seen_path);
+                self.answer(query, "Не обновляю").await;
+                let text = format!(
+                    "Ок, бота {} не обновляю и больше не предлагаю. /updates — проверить снова.",
+                    view::esc(version_of(tag))
+                );
+                let _ = self.api.edit(chat, message_id, &text, None).await;
+            }
+            "b" => self.update_bot(query, chat, message_id, tag).await,
             "s" => {
                 let mut seen = Seen::load(&self.seen_path).unwrap_or_default();
                 seen.skipped = Some(tag.to_owned());
@@ -2382,6 +2439,81 @@ impl Bot {
         }
     }
 
+    /// The bot's own update: checked here, then handed to the watchdog; the bot that runs
+    /// afterwards edits this message with the outcome (`report_self_update`).
+    async fn update_bot(&self, query: &CallbackQuery, chat: i64, message_id: i64, tag: &str) {
+        if self.updating.swap(true, Ordering::AcqRel) {
+            return self.answer(query, "Уже выполняется, подожди").await;
+        }
+        self.answer(query, "Обновляю…").await;
+        let wait = format!(
+            "⏳ Обновляю бота до {}: скачиваю, проверяю SHA-256… Бот перезапустится, музыка не прервётся.",
+            view::esc(version_of(tag))
+        );
+        let _ = self.api.edit(chat, message_id, &wait, None).await;
+        let result = match &self.github {
+            Some(github) => selfupdate::start(github, &self.config, tag, chat, message_id).await,
+            None => Err("проверка обновлений выключена".to_owned()),
+        };
+        match result {
+            Ok(to) => {
+                eprintln!("self-update: {VERSION} → {to}: handed to the watchdog");
+                let text = format!(
+                    "⏳ Ставлю {}, бот перезапускается… Напишу здесь, как только поднимется (до {}).",
+                    view::esc(&to),
+                    spoken_wait(self.config.update_wait)
+                );
+                let _ = self.api.edit(chat, message_id, &text, None).await;
+                // `updating` stays set: install.sh stops this bot in a moment.
+            }
+            Err(e) => {
+                eprintln!("self-update: {e}");
+                let text = format!("❌ Бот не обновлён: {}", view::esc(&e));
+                let _ = self.api.edit(chat, message_id, &text, None).await;
+                self.updating.store(false, Ordering::Release);
+            }
+        }
+    }
+
+    /// Tells the owner who pressed the button how the bot's update went, in that message.
+    pub async fn report_self_update(self: Arc<Self>, outcome: selfupdate::Outcome) {
+        let (note, text) = match outcome {
+            selfupdate::Outcome::Updated(note) => {
+                let text = format!(
+                    "✅ Бот обновлён: {} → {}",
+                    view::esc(&note.from),
+                    view::esc(&note.to)
+                );
+                (note, text)
+            }
+            selfupdate::Outcome::RolledBack(note, why) => {
+                let tail = selfupdate::log_tail(6);
+                let mut text = format!(
+                    "❌ Бот не обновлён до {}: {}. Работает прежняя версия, {}.",
+                    view::esc(&note.to),
+                    view::esc(&why),
+                    view::esc(&note.from)
+                );
+                if !tail.is_empty() {
+                    text += &format!("\n<pre>{}</pre>", view::esc(&tail));
+                }
+                (note, text)
+            }
+        };
+        eprintln!("self-update: reported to the owner");
+        if !self.config.allowed(note.chat) {
+            return;
+        }
+        if self
+            .api
+            .edit(note.chat, note.message, &text, None)
+            .await
+            .is_err()
+        {
+            self.reply(note.chat, &text).await;
+        }
+    }
+
     async fn after_update(
         &self,
         install: bool,
@@ -2418,7 +2550,29 @@ impl Bot {
     }
 }
 
-/// The message about a release: whether the bot keeps working on it, and the buttons.
+/// "v0.1.20" → "0.1.20", as versions are shown.
+fn version_of(tag: &str) -> &str {
+    tag.strip_prefix('v').unwrap_or(tag)
+}
+
+/// "до 2 мин", "до 45 с".
+fn spoken_wait(seconds: u64) -> String {
+    if seconds >= 60 {
+        format!("{} мин", seconds.div_ceil(60))
+    } else {
+        format!("{seconds} с")
+    }
+}
+
+/// The buttons under a newer bot release.
+fn bot_buttons(tag: &str) -> serde_json::Value {
+    serde_json::json!([
+        {"text": "⬇️ Обновить бота", "callback_data": format!("u:b:{tag}")},
+        {"text": "✖ Пропустить", "callback_data": format!("u:k:{tag}")},
+    ])
+}
+
+/// The message about a release: whether the bot keeps working on it, and its row of buttons.
 fn release_offer(release: &Release) -> (String, serde_json::Value) {
     let state = match release.has_state {
         Some(true) => "✅ В ней есть STATE: бот продолжит работать полностью.",
@@ -2432,11 +2586,11 @@ fn release_offer(release: &Release) -> (String, serde_json::Value) {
         view::esc(&release.url),
         view::esc(&release.tag)
     );
-    let keyboard = serde_json::json!({"inline_keyboard": [[
-        {"text": "⬇️ Установить", "callback_data": format!("u:i:{}", release.tag)},
+    let buttons = serde_json::json!([
+        {"text": "⬇️ Установить soundiya", "callback_data": format!("u:i:{}", release.tag)},
         {"text": "✖ Не ставить", "callback_data": format!("u:s:{}", release.tag)},
-    ]]});
-    (text, keyboard)
+    ]);
+    (text, buttons)
 }
 
 /// Waits for Telegram at startup: after boot or a router restart the network may not be up

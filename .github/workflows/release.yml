@@ -3,16 +3,15 @@
 # for Yandex Station Mini 1 (ARMv7, glibc 2.23) as scripts/build.sh builds it, and release
 # v<version> is published with the package and the notes. A version already released is left
 # as it is; a failing step publishes nothing.
+#
+# Every push to the branch test publishes a test build, v<version>-test.<run>: a pre-release,
+# never "latest", so the bot does not offer it; the build knows its test version, so the
+# release v<version> is offered to it.
 name: release
 
 on:
   push:
-    branches: [main]
-    paths:
-      - 'docs/releases/*.md'
-      - 'Cargo.toml'
-      - '.github/workflows/release.yml'
-      - 'scripts/package-arm.sh'
+    branches: [main, test]
   workflow_dispatch:
     inputs:
       dry_run:
@@ -40,13 +39,29 @@ jobs:
         id: plan
         env:
           EVENT: ${{ github.event_name }}
+          RUN: ${{ github.run_number }}
         run: |
           set -euo pipefail
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
           [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::no version in Cargo.toml: $version"; exit 1; }
+          skip() { echo "$1"; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0; }
+          if [[ $GITHUB_REF_NAME == test ]]; then
+            tag="v$version-test.$RUN"
+            notes="$RUNNER_TEMP/notes.md"
+            {
+              echo "# $tag — тестовая сборка"
+              echo
+              echo "Из ветки \`test\`, коммит $GITHUB_SHA. Бот её не предлагает; поставить на колонке по SSH (под root):"
+              echo
+              echo '```sh'
+              echo "sh -c 'set -e; V=$tag; F=soundiya-tg-armv7-\$V.tar.gz; U=https://github.com/$GITHUB_REPOSITORY/releases/download/\$V; PATH=\$PATH:/opt/bin:/opt/sbin; get() { curl -fsSL -o \$1 \$2 2>/dev/null || wget -q -O \$1 \$2; }; rm -rf /tmp/sdy-up; mkdir /tmp/sdy-up; cd /tmp/sdy-up; get \$F \$U/\$F; get SHA256SUMS \$U/SHA256SUMS; sha256sum -c SHA256SUMS; gzip -dc \$F | tar -x; cd soundiya-tg; sha256sum -c SHA256SUMS; sh install.sh; cd /tmp; rm -rf /tmp/sdy-up'"
+              echo '```'
+            } > "$notes"
+            { echo "skip=false"; echo "tag=$tag"; echo "notes=$notes"; echo "prerelease=true"; } >> "$GITHUB_OUTPUT"
+            echo "test build: $tag"; exit 0
+          fi
           tag="v$version"
           notes="docs/releases/$tag.md"
-          skip() { echo "$1"; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0; }
           if [[ ! -f $notes ]]; then
             [[ $EVENT == push ]] && skip "no $notes: $tag is not to be released yet"
             echo "::error::no $notes: write the notes of $tag first"; exit 1
@@ -55,7 +70,7 @@ jobs:
           if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
             echo "::error::tag $tag exists without a release: delete the tag first"; exit 1
           fi
-          { echo "skip=false"; echo "tag=$tag"; echo "notes=$notes"; } >> "$GITHUB_OUTPUT"
+          { echo "skip=false"; echo "tag=$tag"; echo "notes=$notes"; echo "prerelease=false"; } >> "$GITHUB_OUTPUT"
           echo "to release: $tag"
 
       - name: Cache the ARM toolchain
@@ -112,6 +127,8 @@ jobs:
           TAG: ${{ steps.plan.outputs.tag }}
         run: |
           set -euo pipefail
+          # The version the binary reports: a test build knows it is one.
+          export SOUNDIYA_TG_VERSION=${TAG#v}
           bash scripts/package-arm.sh "dist/soundiya-tg-armv7-$TAG.tar.gz"
           (cd dist && sha256sum "soundiya-tg-armv7-$TAG.tar.gz" > SHA256SUMS && cat SHA256SUMS)
 
@@ -120,11 +137,13 @@ jobs:
         env:
           TAG: ${{ steps.plan.outputs.tag }}
           NOTES: ${{ steps.plan.outputs.notes }}
+          PRERELEASE: ${{ steps.plan.outputs.prerelease }}
         run: |
           set -euo pipefail
           # The notes' first line is the title; the rest, the text.
           title=$(head -n 1 "$NOTES" | sed 's/^#* *//')
-          tail -n +2 "$NOTES" | sed '/./,$!d' > "$RUNNER_TEMP/notes.md"
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
-            --title "${title:-$TAG}" --notes-file "$RUNNER_TEMP/notes.md" \
+          tail -n +2 "$NOTES" | sed '/./,$!d' > "$RUNNER_TEMP/body.md"
+          if [[ $PRERELEASE == true ]]; then kind=(--prerelease --latest=false); else kind=(--latest); fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" "${kind[@]}" \
+            --title "${title:-$TAG}" --notes-file "$RUNNER_TEMP/body.md" \
             "dist/soundiya-tg-armv7-$TAG.tar.gz" dist/SHA256SUMS

@@ -51,6 +51,15 @@ pub struct Config {
     pub github_download: String,
     #[serde(default = "default_autoupdate")]
     pub autoupdate: String,
+    /// Where the bot's own releases come from, `owner/name` (the release workflow of this repo).
+    #[serde(default = "default_bot_repo")]
+    pub bot_repo: String,
+    /// Where install.sh puts the bot, and how long a new version has to come up before it is
+    /// rolled back, in seconds; only tests change them.
+    #[serde(default = "default_install_dir")]
+    pub install_dir: String,
+    #[serde(default = "default_update_wait")]
+    pub update_wait: u64,
     /// Voice messages to the speaker: `owners` (default), `all` or `off`.
     #[serde(default)]
     pub voice: VoiceFrom,
@@ -118,6 +127,15 @@ fn default_github_download() -> String {
 fn default_autoupdate() -> String {
     crate::updates::AUTOUPDATE.to_owned()
 }
+fn default_bot_repo() -> String {
+    "genaRijoff/soundiya-tg".to_owned()
+}
+fn default_install_dir() -> String {
+    crate::selfupdate::INSTALL_DIR.to_owned()
+}
+fn default_update_wait() -> u64 {
+    120
+}
 fn default_gst() -> String {
     crate::voice::DEFAULT_GST.to_owned()
 }
@@ -176,14 +194,19 @@ impl Config {
                 return Err("gemini_*_models list 1 to 6 model names such as gemini-4-live".into());
             }
         }
-        // The autoupdate path goes into a shell command.
+        // These paths go into shell commands.
         let path_ok = |p: &str| {
             p.starts_with('/')
                 && p.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'_' | b'-'))
         };
-        if !path_ok(&self.autoupdate) || !path_ok(&self.gst) {
-            return Err("autoupdate and gst must be absolute paths of [A-Za-z0-9/._-]".into());
+        if !path_ok(&self.autoupdate) || !path_ok(&self.gst) || !path_ok(&self.install_dir) {
+            return Err(
+                "autoupdate, gst and install_dir must be absolute paths of [A-Za-z0-9/._-]".into(),
+            );
+        }
+        if !(5..=600).contains(&self.update_wait) {
+            return Err("update_wait is 5 to 600 seconds".into());
         }
         let name = |part: &str| {
             !part.is_empty()
@@ -192,8 +215,8 @@ impl Config {
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
         };
         let repo = |text: &str| matches!(text.split_once('/'), Some((o, r)) if name(o) && name(r));
-        if !repo(&self.github_repo) || !repo(&self.issue_repo) {
-            return Err("github_repo and issue_repo must look like owner/name".into());
+        if !repo(&self.github_repo) || !repo(&self.issue_repo) || !repo(&self.bot_repo) {
+            return Err("github_repo, issue_repo and bot_repo must look like owner/name".into());
         }
         Ok(())
     }
@@ -239,6 +262,9 @@ mod tests {
         assert_eq!(config.issue_repo, "ShadowBlade83/soundiya");
         assert_eq!(config.watch_issue, 0);
         assert_eq!(config.autoupdate, crate::updates::AUTOUPDATE);
+        assert_eq!(config.bot_repo, "genaRijoff/soundiya-tg");
+        assert_eq!(config.install_dir, "/data/opt/soundiya-tg");
+        assert_eq!(config.update_wait, 120);
         assert_eq!(config.voice, VoiceFrom::Owners);
         assert_eq!(config.gst, "/system/vendor/quasar/maind");
         assert_eq!(
@@ -289,6 +315,9 @@ mod tests {
             format!(r#"{{"token":"{TOKEN}","users":[42],"autoupdate":"/x; reboot"}}"#),
             format!(r#"{{"token":"{TOKEN}","users":[42],"autoupdate":"relative.sh"}}"#),
             format!(r#"{{"token":"{TOKEN}","users":[42],"gst":"/x y"}}"#),
+            format!(r#"{{"token":"{TOKEN}","users":[42],"install_dir":"/x;rm"}}"#),
+            format!(r#"{{"token":"{TOKEN}","users":[42],"bot_repo":"x"}}"#),
+            format!(r#"{{"token":"{TOKEN}","users":[42],"update_wait":1}}"#),
             format!(r#"{{"token":"{TOKEN}","users":[42],"voice":"everyone"}}"#),
             format!(r#"{{"token":"{TOKEN}","users":[42],"gemini_api":"http://evil"}}"#),
             format!(r#"{{"token":"{TOKEN}","users":[42],"gemini_live":"ws://evil"}}"#),

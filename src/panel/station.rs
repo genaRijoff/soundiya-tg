@@ -59,7 +59,7 @@ impl Sampler {
             data_free,
             data_total,
             uptime: read("/proc/uptime").and_then(|t| uptime(&t)),
-            bot: env!("CARGO_PKG_VERSION"),
+            bot: crate::VERSION,
         }
     }
 

@@ -1,4 +1,4 @@
-//! New soundiya releases and news on the watched issue, from GitHub.
+//! New soundiya releases, the bot's own releases and news on the watched issue, from GitHub.
 //!
 //! Only reads public data. Installing happens only when an owner presses the button: the bot
 //! downloads the release files and hands them to the station's own autoupdater script, which
@@ -38,6 +38,13 @@ pub struct Release {
     pub has_state: Option<bool>,
 }
 
+/// A release of the bot itself (`selfupdate` installs it).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BotRelease {
+    pub tag: String,
+    pub url: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Issue {
     pub state: String,
@@ -53,6 +60,11 @@ pub struct Seen {
     pub skipped: Option<String>,
     pub issue_state: Option<String>,
     pub issue_comments: Option<u64>,
+    /// The same for the bot's own releases (absent in files from before 0.1.20).
+    #[serde(default)]
+    pub bot_release: Option<String>,
+    #[serde(default)]
+    pub bot_skipped: Option<String>,
 }
 
 impl Seen {
@@ -107,6 +119,23 @@ pub fn news(
     News { release, issue }
 }
 
+/// A bot release to tell about: newer than this build, not told and not skipped yet.
+pub fn bot_news(seen: &Seen, release: Option<&BotRelease>, current: &str) -> Option<BotRelease> {
+    release
+        .filter(|r| {
+            crate::selfupdate::newer(&r.tag, current)
+                && seen.bot_release.as_deref() != Some(&r.tag)
+                && seen.bot_skipped.as_deref() != Some(&r.tag)
+        })
+        .cloned()
+}
+
+pub fn remember_bot(seen: &mut Seen, release: Option<&BotRelease>) {
+    if let Some(r) = release {
+        seen.bot_release = Some(r.tag.clone());
+    }
+}
+
 pub fn remember(seen: &mut Seen, release: Option<&Release>, issue: Option<&Issue>) {
     if let Some(r) = release {
         seen.release = Some(r.tag.clone());
@@ -124,6 +153,7 @@ pub struct GitHub {
     download: String,
     repo: String,
     issue_repo: String,
+    bot_repo: String,
 }
 
 #[derive(Deserialize)]
@@ -136,7 +166,7 @@ impl GitHub {
     pub fn new(config: &Config) -> Result<Self, String> {
         let trim = |url: &str| url.trim_end_matches('/').to_owned();
         let http = reqwest::Client::builder()
-            .user_agent(concat!("soundiya-tg/", env!("CARGO_PKG_VERSION")))
+            .user_agent(format!("soundiya-tg/{}", crate::VERSION))
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(30))
             // Release downloads redirect to GitHub's file storage: never down to plain HTTP.
@@ -159,6 +189,7 @@ impl GitHub {
             download: trim(&config.github_download),
             repo: config.github_repo.clone(),
             issue_repo: config.issue_repo.clone(),
+            bot_repo: config.bot_repo.clone(),
         })
     }
 
@@ -203,6 +234,36 @@ impl GitHub {
         })
     }
 
+    /// The bot's latest release (pre-releases, the test builds, are not "latest").
+    pub async fn bot_latest(&self) -> Result<BotRelease, String> {
+        let text = self
+            .get(&format!(
+                "{}/repos/{}/releases/latest",
+                self.api, self.bot_repo
+            ))
+            .await?;
+        let latest: LatestRelease = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        if !valid_tag(&latest.tag_name) {
+            return Err("unexpected release tag".into());
+        }
+        Ok(BotRelease {
+            tag: latest.tag_name,
+            url: latest.html_url,
+        })
+    }
+
+    /// A file of the bot's release `tag` (the tag is checked by the caller).
+    pub async fn bot_file(&self, tag: &str, name: &str) -> Result<Vec<u8>, String> {
+        self.release_file(&self.bot_repo, tag, name).await
+    }
+
+    async fn release_file(&self, repo: &str, tag: &str, name: &str) -> Result<Vec<u8>, String> {
+        let url = format!("{}/{repo}/releases/download/{tag}/{name}", self.download);
+        self.fetch(&url, MAX_FILE, Duration::from_secs(180))
+            .await
+            .map_err(|e| format!("{name}: {e}"))
+    }
+
     pub async fn issue(&self, number: u64) -> Result<Issue, String> {
         let text = self
             .get(&format!(
@@ -216,14 +277,7 @@ impl GitHub {
     /// Saves the files of release `tag` into `dir`.
     async fn download(&self, tag: &str, dir: &Path) -> Result<(), String> {
         for name in RELEASE_FILES {
-            let url = format!(
-                "{}/{}/releases/download/{tag}/{name}",
-                self.download, self.repo
-            );
-            let body = self
-                .fetch(&url, MAX_FILE, Duration::from_secs(180))
-                .await
-                .map_err(|e| format!("{name}: {e}"))?;
+            let body = self.release_file(&self.repo, tag, name).await?;
             fs::write(dir.join(name), body).map_err(|e| format!("{name}: {e}"))?;
         }
         Ok(())
@@ -280,7 +334,7 @@ fn autoupdate_dir(autoupdate: &str) -> &str {
 }
 
 /// Runs a fixed shell command (no user input in it) and returns its exit status and output tail.
-async fn run(script: &str, wait: Duration) -> Result<String, String> {
+pub async fn run(script: &str, wait: Duration) -> Result<String, String> {
     let child = tokio::process::Command::new("/bin/sh")
         .arg("-c")
         .arg(script)
@@ -396,6 +450,35 @@ mod tests {
     }
 
     #[test]
+    fn a_newer_bot_release_is_news_once_and_a_skipped_one_never() {
+        let bot = |tag: &str| BotRelease {
+            tag: tag.into(),
+            url: format!("https://x/{tag}"),
+        };
+        let mut seen = Seen::default();
+        assert!(bot_news(&seen, Some(&bot("v0.1.19")), "0.1.19").is_none());
+        assert!(bot_news(&seen, Some(&bot("v0.1.18")), "0.1.19").is_none());
+        assert_eq!(
+            bot_news(&seen, Some(&bot("v0.1.20")), "0.1.19")
+                .unwrap()
+                .tag,
+            "v0.1.20"
+        );
+        // A test build of 0.1.20 is offered the release 0.1.20.
+        assert!(bot_news(&seen, Some(&bot("v0.1.20")), "0.1.20-test.2").is_some());
+        remember_bot(&mut seen, Some(&bot("v0.1.20")));
+        assert!(bot_news(&seen, Some(&bot("v0.1.20")), "0.1.19").is_none());
+        seen.bot_skipped = Some("v0.1.21".into());
+        assert!(bot_news(&seen, Some(&bot("v0.1.21")), "0.1.19").is_none());
+        // Files from before 0.1.20 have no bot fields.
+        let old: Seen = serde_json::from_str(
+            r#"{"release":"v1","skipped":null,"issue_state":null,"issue_comments":null}"#,
+        )
+        .unwrap();
+        assert_eq!(old.bot_release, None);
+    }
+
+    #[test]
     fn seen_survives_a_save() {
         let path =
             std::env::temp_dir().join(format!("soundiya-tg-seen-{}.json", std::process::id()));
@@ -404,6 +487,8 @@ mod tests {
             skipped: None,
             issue_state: Some("open".into()),
             issue_comments: Some(2),
+            bot_release: Some("v0.1.20".into()),
+            bot_skipped: None,
         };
         seen.save(&path);
         assert_eq!(Seen::load(&path), Some(seen));

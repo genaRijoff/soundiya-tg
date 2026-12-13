@@ -27,6 +27,7 @@ Telegram-пульт для [soundiya](https://github.com/ShadowBlade83/soundiya)
 - ⚙️ `/admin` — меню владельца: слушатели (голосовые, уведомления, удаление), режим и громкость голосовых, «передай», «узнай», веб-панель, обновления
 - Карточку со звуком получает тот, кто включил; `/notify on|off` у каждого свой
 - Обновления soundiya: [форк](https://github.com/genaRijoff/soundiya/releases) сам собирает каждую новую версию автора с `STATE`, бот сообщает и ставит по кнопке
+- 🤖 Обновление самого бота по кнопке: сообщает о новом [релизе](https://github.com/genaRijoff/soundiya-tg/releases), сам скачивает, проверяет SHA-256 и ставит; не поднялась новая версия за 2 минуты — возвращает прежнюю
 
 <details><summary>Скриншоты: бот</summary>
 <p align="center">
@@ -81,7 +82,7 @@ powershell -ExecutionPolicy Bypass -File .\windows\install-soundiya-tg.ps1      
 | запустить / остановить / перезапустить | `/etc/init.d/S99soundiya-tg start` / `stop` / `restart` |
 | лог | `tail -f /tmp/soundiya-tg.log` |
 | заново ввести токен и id | `sh /data/opt/soundiya-tg/install.sh setup` |
-| обновить | новый архив в `dist\` (скачать или собрать) и снова `install-soundiya-tg.ps1` (настройки сохраняются) |
+| обновить | с 0.1.20 — в боте: `/updates` → **⬇️ Обновить бота**; или новый архив в `dist\` и снова `install-soundiya-tg.ps1` (настройки сохраняются) |
 
 ## Удаление
 
@@ -102,7 +103,7 @@ powershell -ExecutionPolicy Bypass -File .\windows\install-soundiya-build.ps1 -R
 | `/notify on\|off` — уведомления о новых треках | все |
 | `/admin` — меню: слушатели и их права, голосовые, обновления | владелец |
 | `/users`, `/allow ID [имя]`, `/deny ID` — доступ | владелец |
-| `/updates` — новые версии soundiya | владелец |
+| `/updates` — новые версии soundiya и бота, установка кнопкой | владелец |
 | голосовое сообщение — проиграть на колонке | владелец (`/voice all` — и слушатели) |
 | `/voicevol 50…400` — громкость голосовых, % от автоуровня | владелец |
 | `/voice all\|owners\|off` — голосовые: все слушатели / отмеченные в `/admin` / никто | владелец |
@@ -203,12 +204,23 @@ powershell -ExecutionPolicy Bypass -File .\windows\install-soundiya-build.ps1 -R
 
 ```bash
 cargo test                                     # модульные
-cargo build && mkdir -p /tmp/e2e && for t in basic roles notify outage update voice admin speaker panel ask ask_keys talk youtube; do python3 tests/e2e/$t.py target/debug/soundiya-tg /tmp/e2e || break; done   # сквозные (подставные Telegram, GitHub, Gemini и soundiya)
+cargo build && mkdir -p /tmp/e2e && for t in basic roles notify outage update voice admin speaker panel ask ask_keys talk youtube selfupdate; do python3 tests/e2e/$t.py target/debug/soundiya-tg /tmp/e2e || break; done   # сквозные (подставные Telegram, GitHub, Gemini и soundiya)
 ```
 
 ## Релиз
 
 Новая версия в `Cargo.toml` и её описание в `docs/releases/v<версия>.md` (первая строка — заголовок) → в `main`. Workflow `release` прогоняет все тесты, собирает armv7-архив (`scripts/package-arm.sh`, проверка glibc ≤ 2.23) и выпускает релиз `v<версия>`. Уже выпущенную версию не трогает; вручную — Actions → release → Run workflow (с `dry_run` — только тесты и сборка).
+
+Каждый push в ветку `test` выпускает тестовую сборку `v<версия>-test.<N>`: pre-release, бот её не предлагает, в описании — команда установки по SSH. Сборка знает, что она тестовая, поэтому релиз `v<версия>` ей предлагается кнопкой.
+
+## Как бот обновляет себя
+
+Кнопка **⬇️ Обновить бота** (только владельцу и только у бота, запущенного из `/data/opt/soundiya-tg`):
+
+1. Бот скачивает `soundiya-tg-armv7-v<версия>.tar.gz` и `SHA256SUMS` релиза в `/tmp`, сверяет SHA-256 архива и каждого файла в нём, проверяет, что внутри только `soundiya-tg/…` и что новая версия запускается на колонке и называет себя этой версией.
+2. Копирует установленные файлы в `/data/opt/soundiya-tg/prev/` (~5 МБ) и оставляет рядом `self-update.json`: какая версия ставится и в каком сообщении отчитаться.
+3. Сторож (`sh` в отдельной сессии, лог — `/tmp/soundiya-tg-self.log`) запускает `install.sh` новой версии: он останавливает бота и запускает новый. Музыка не прерывается.
+4. Новый бот, связавшись с Telegram, пишет `self-update.ok` и правит то же сообщение: «✅ Бот обновлён». Не написал за 2 минуты — сторож возвращает файлы из `prev/` их же `install.sh`, и прежний бот пишет «❌ … Работает прежняя версия» с причиной и концом лога.
 
 ## Спасибо
 
