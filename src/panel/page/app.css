@@ -232,6 +232,17 @@ input::placeholder { color: var(--fg3); }
 .np-title { font-size: 16px; line-height: 21px; font-weight: 700; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
 .np-artist { font-size: 13px; color: var(--fg2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .np[data-state="idle"] .np-now { visibility: hidden; }
+/* The heart, right of the title: filled when the track is among the likes. */
+.np-info { position: relative; }
+.np-info.has-like { padding-right: 44px; }
+.likebtn { position: absolute; right: -8px; top: 50%; transform: translateY(-50%); width: 44px; height: 44px; border: 0; border-radius: 50%;
+  background: none; color: var(--fg2); display: grid; place-items: center; cursor: pointer; transition: color .14s var(--ease), transform .1s; }
+.likebtn[hidden] { display: none; }
+.likebtn .ic { width: 24px; height: 24px; }
+.likebtn:hover { color: var(--fg); }
+.likebtn:active { transform: translateY(-50%) scale(.9); }
+.likebtn[aria-pressed="true"] { color: var(--acc); }
+.likebtn[aria-pressed="true"] .ic { fill: currentColor; }
 .eq { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; flex: none; }
 .eq i { width: 3px; height: 100%; border-radius: 1px; background: var(--acc); transform-origin: bottom; transform: scaleY(.25); }
 [data-state="playing"] .eq i { animation: eq 1s ease-in-out infinite; }
@@ -403,7 +414,13 @@ textarea::placeholder { color: var(--fg3); }
   .app.sheet .np { display: grid; position: fixed; inset: 0; z-index: 50; overflow-y: auto; border: 0; border-radius: 0; align-content: start;
     padding: max(14px, env(safe-area-inset-top)) 18px calc(24px + env(safe-area-inset-bottom)); background: var(--bg); animation: up .28s var(--ease); }
   .app.sheet .np-sheet { display: flex; align-items: center; justify-content: space-between; }
-  .app.sheet .np-cover { width: min(100%, 42vh); margin: 0 auto; }
+  /* The cover takes what the rest leaves of the smallest screen height (the browser's bars
+     shown), so the whole player fits without scrolling; 42vh where svh is unknown. */
+  .app.sheet .np { gap: 8px; }
+  .app.sheet .np-cover { width: min(100%, 42vh); width: min(100%, max(150px, calc(100svh - 360px))); margin: 0 auto; }
+  .app.sheet .np-actions { flex-wrap: nowrap; }
+  .app.sheet .np-actions .chip { flex: 1 1 0; padding-left: 8px; padding-right: 8px; }
+  .app.sheet #qcount { display: none; }
   .tiles { gap: 8px; }
   .tile { padding: 10px 12px; gap: 4px; }
   .tile .n { font-size: 20px; line-height: 24px; }

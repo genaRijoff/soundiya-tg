@@ -8,7 +8,7 @@ JSON) and to a local name (Host); oversized requests are refused. Signed in, the
 player state (covers only from SoundCloud's CDN), likes, playlists, charts, search results, and
 its commands reach soundiya as PLAYIDS, SEEK, PAUSE, VOLUME, OPENPL; the wave mixes tracks like
 the likes but not the likes themselves. A new PIN signs everyone out.
-Pass --keep to leave the bot running for screenshots (prints the PIN).
+Pass --keep to leave the bot running for screenshots (prints the PIN). 0.1.22: the heart (likes).
 """
 import http.client, json, os, socket, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -307,6 +307,27 @@ try:
     liked = {t["id"] for t in LIKES}
     check(len(ids) == 25 and not (set(ids) & liked) and len(set(ids)) == 25, f"the wave: 25 new tracks, no likes ({len(ids)})")
     check(len({i // 10 for i in ids[:5]}) == 5, "the wave mixes its sources")
+
+    # The heart: from the likes the panel keeps (1001 is among them), pressed off and on; a
+    # YouTube video by its id, from the liked videos or not.
+    def liked(): return json.loads(req("GET", "/api/state", None, A)[2]).get("liked")
+    def press(on): return json.loads(req("POST", "/api/cmd", {"do": "like", "on": on}, A)[2])
+    def sent(line):
+        with lock: return line in received
+    check(wait(lambda: liked() is True), "the heart: a liked track shows as liked")
+    r = press(False)
+    check(r.get("ok") == "убрано из лайков" and sent("UNLIKE sc 1001") and liked() is False, f"pressed: unliked at once ({r})")
+    r = press(True)
+    check(r.get("ok") == "♥ в лайках SoundCloud" and sent("LIKE sc 1001") and liked() is True, "pressed again: liked")
+    queue = list(player["queue"])
+    player["queue"] = queue + [YT("l0000000001", "Liked 1"), YT("z0000000009", "Not liked")]
+    player["index"] = len(queue) + 1
+    check(wait(lambda: liked() is True), "a liked YouTube video shows as liked")
+    player["index"] = len(queue) + 2
+    check(wait(lambda: liked() is False), "another one does not")
+    r = press(True)
+    check(r.get("ok") == "♥ в «Понравившихся» YouTube" and sent("LIKE yt z0000000009"), "liked by its video id")
+    player["queue"], player["index"] = queue, 2
 
     # Logout, then the lock.
     s, h, _ = req("POST", "/api/logout", {}, A)

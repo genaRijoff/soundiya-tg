@@ -194,6 +194,7 @@ function renderPlayer(s) {
   $('sheetq').textContent = s.queue.length && s.index ? 'очередь ' + s.index + '/' + s.queue.length : '';
   renderQueue(s);
   renderMini();
+  renderLike(s);
   markPlaying();
   if (signedIn !== s.signed_in) { signedIn = s.signed_in; renderForYou(); loadMine(); }
   setState($('c-sc'), s.signed_in ? 'вход выполнен' : 'без входа: лайки и плейлисты недоступны', s.signed_in);
@@ -282,6 +283,34 @@ $('repeatbtn').addEventListener('click', () => run($('actmsg'), '', { do: 'repea
 $('openbtn').addEventListener('click', () => {
   const t = current();
   if (t && okPage(t.url)) window.open(t.url, '_blank', 'noopener,noreferrer');
+});
+
+// The heart: the playing track into the likes (SoundCloud or YouTube) or out of them. It turns
+// at once and back if refused; until the panel knows (s.liked null) it shows as not liked.
+let likeBusy = false;
+function renderLike(s) {
+  const t = current();
+  const b = $('likebtn');
+  const can = !!t && s.state !== 'idle' && (t.source !== 'youtube' || !!videoOf(t));
+  b.hidden = !can;
+  b.parentElement.classList.toggle('has-like', can);
+  if (likeBusy) return;
+  b.setAttribute('aria-pressed', String(s.liked === true));
+  b.title = s.liked === true ? 'Убрать из лайков' : 'Нравится';
+}
+$('likebtn').addEventListener('click', async () => {
+  if (likeBusy) return;
+  const b = $('likebtn');
+  const on = b.getAttribute('aria-pressed') !== 'true';
+  const t = current();
+  likeBusy = true;
+  b.setAttribute('aria-pressed', String(on));
+  const r = await run($('actmsg'), on ? 'Ставлю лайк…' : 'Убираю лайк…', { do: 'like', on });
+  likeBusy = false;
+  if (r.error) { b.setAttribute('aria-pressed', String(!on)); return; }
+  show($('actmsg'), r.ok);
+  // "Мои лайки" are read again.
+  if (t && t.source === 'youtube') ytLoaded = 0; else if (signedIn) loadMine();
 });
 
 // Seek: press or drag on the bar.

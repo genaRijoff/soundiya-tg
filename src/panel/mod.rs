@@ -48,6 +48,10 @@ const CHECK_EVERY: Duration = Duration::from_secs(2);
 pub struct Panel {
     pub auth: Mutex<auth::Auth>,
     cache: Mutex<HashMap<String, (Instant, String)>>,
+    /// Hearts pressed lately ("sc:123", "yt:<video>"), until the listing of likes catches up.
+    liked: Mutex<HashMap<String, (Instant, bool)>>,
+    /// When the listing of likes was last asked for in the background, per listing.
+    likes_asked: Mutex<HashMap<&'static str, Instant>>,
     /// At most two listings at a time reach soundiya.
     listings: Semaphore,
     /// The speaker's numbers for the tiles.
@@ -60,6 +64,8 @@ impl Panel {
         Panel {
             auth: Mutex::new(auth),
             cache: Mutex::default(),
+            liked: Mutex::default(),
+            likes_asked: Mutex::default(),
             listings: Semaphore::new(2),
             station: station::Sampler::default(),
             port,
@@ -125,7 +131,11 @@ pub async fn serve(bot: Arc<Bot>) {
     }
 }
 
-async fn connection(bot: &Bot, mut stream: TcpStream, peer: SocketAddr) -> std::io::Result<()> {
+async fn connection(
+    bot: &Arc<Bot>,
+    mut stream: TcpStream,
+    peer: SocketAddr,
+) -> std::io::Result<()> {
     if !http::peer_allowed(peer.ip()) {
         // Not the home network (a forwarded port, say): nothing at all.
         return Ok(());
@@ -197,7 +207,7 @@ fn error(status: &str, text: &str) -> Vec<u8> {
     json(status, &serde_json::json!({ "error": text }).to_string())
 }
 
-async fn route(bot: &Bot, request: &http::Request, body: &[u8], peer: IpAddr) -> Vec<u8> {
+async fn route(bot: &Arc<Bot>, request: &http::Request, body: &[u8], peer: IpAddr) -> Vec<u8> {
     if !http::host_allowed(&request.host) {
         return plain("421 Misdirected Request", "");
     }
@@ -282,7 +292,7 @@ async fn route(bot: &Bot, request: &http::Request, body: &[u8], peer: IpAddr) ->
             &serde_json::to_string(&panel.station.read().await).unwrap_or_default(),
         ),
         ("GET", "/api/state") => match bot.player().await {
-            Ok(state) => json("200 OK", &page_state(&state)),
+            Ok(state) => json("200 OK", &page_state(&state, liked_now(bot, &state))),
             Err(e) => error("503 Service Unavailable", &e),
         },
         ("POST", "/api/cmd") => match serde_json::from_slice::<Cmd>(body) {
@@ -436,9 +446,10 @@ impl Track {
     }
 }
 
-fn page_state(state: &crate::soundiya::State) -> String {
+fn page_state(state: &crate::soundiya::State, liked: Option<bool>) -> String {
     let queue: Vec<Track> = state.queue.iter().map(Track::from_entry).collect();
     serde_json::json!({
+        "liked": liked,
         "state": state.state,
         "index": state.index,
         "position": state.position,
@@ -558,6 +569,10 @@ enum Cmd {
     Jump {
         n: usize,
     },
+    /// The heart: the playing track into the user's likes or out of them.
+    Like {
+        on: bool,
+    },
     Similar,
     Likes,
     Wave,
@@ -587,6 +602,7 @@ enum Cmd {
 
 async fn command(bot: &Bot, cmd: Cmd) -> Result<String, String> {
     let (name, argument) = match cmd {
+        Cmd::Like { on } => return like(bot, on).await,
         Cmd::Toggle => {
             let playing = bot.player().await?.playing();
             (if playing { "PAUSE" } else { "RESUME" }, String::new())
@@ -655,6 +671,133 @@ fn ids_argument(ids: &[u64]) -> String {
         out += &next;
     }
     out
+}
+
+/// The playing track as a like: SoundCloud's track or YouTube's video.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum LikeOf {
+    SoundCloud(u64),
+    YouTube(String),
+}
+
+impl LikeOf {
+    fn of(entry: &Entry) -> Option<LikeOf> {
+        match youtube_video(&entry.url) {
+            Some(video) => Some(LikeOf::YouTube(video.to_owned())),
+            None if source(&entry.url) == "youtube" => None,
+            None => (entry.id > 0).then_some(LikeOf::SoundCloud(entry.id)),
+        }
+    }
+    /// What `LIKE` takes.
+    fn argument(&self) -> String {
+        match self {
+            LikeOf::SoundCloud(id) => format!("sc {id}"),
+            LikeOf::YouTube(video) => format!("yt {video}"),
+        }
+    }
+    fn key(&self) -> String {
+        match self {
+            LikeOf::SoundCloud(id) => format!("sc:{id}"),
+            LikeOf::YouTube(video) => format!("yt:{video}"),
+        }
+    }
+    /// The listing of likes with it, and its key in the panel's cache (as `listing` keeps it).
+    fn likes(&self) -> (List, &'static str) {
+        match self {
+            LikeOf::SoundCloud(_) => (List::Likes, "LIKES "),
+            LikeOf::YouTube(_) => (List::Ytliked, "YTLIKED "),
+        }
+    }
+    /// Whether a listing of likes (the panel's tracks, as JSON) has it.
+    fn listed_in(&self, listing: &str) -> bool {
+        let tracks: Vec<Track> = serde_json::from_str(listing).unwrap_or_default();
+        tracks.iter().any(|t| match self {
+            LikeOf::SoundCloud(id) => source(&t.url) == "soundcloud" && t.id == *id,
+            LikeOf::YouTube(video) => youtube_video(&t.url) == Some(video.as_str()),
+        })
+    }
+}
+
+/// The video id of a YouTube watch address.
+fn youtube_video(url: &str) -> Option<&str> {
+    url.strip_prefix("https://www.youtube.com/watch?v=")
+        .filter(|id| video_id(id))
+}
+
+/// Whether the playing track is liked: a heart pressed lately, or the listing of likes the
+/// panel keeps. Without that listing, it is asked for in the background (once a minute at
+/// most) and the answer is unknown for now. The listings hold the latest likes only
+/// (SoundCloud: 100), so an older like shows as none.
+fn liked_now(bot: &Arc<Bot>, state: &crate::soundiya::State) -> Option<bool> {
+    let like = LikeOf::of(state.current()?)?;
+    let panel = bot.panel();
+    if let Some(&(at, on)) = panel.liked.lock().unwrap().get(&like.key())
+        && at.elapsed() < CACHE_FOR
+    {
+        return Some(on);
+    }
+    let (list, key) = like.likes();
+    let likes = panel
+        .cache
+        .lock()
+        .unwrap()
+        .get(key)
+        .filter(|(at, _)| at.elapsed() < CACHE_FOR)
+        .map(|(_, text)| text.clone());
+    if let Some(likes) = likes {
+        return Some(like.listed_in(&likes));
+    }
+    let due = {
+        let mut asked = panel.likes_asked.lock().unwrap();
+        let due = asked
+            .get(key)
+            .is_none_or(|at| at.elapsed() >= Duration::from_secs(60));
+        if due {
+            asked.insert(key, Instant::now());
+        }
+        due
+    };
+    if due {
+        let bot = bot.clone();
+        tokio::spawn(async move {
+            if let Err(e) = listing(&bot, list).await {
+                eprintln!("panel: the likes for the heart: {e}");
+            }
+        });
+    }
+    None
+}
+
+/// The heart pressed: the playing track liked or unliked; "Мои лайки" are read again next time.
+async fn like(bot: &Bot, on: bool) -> Result<String, String> {
+    let state = bot.player().await?;
+    let like = state
+        .current()
+        .and_then(LikeOf::of)
+        .ok_or_else(|| "ничего не играет".to_owned())?;
+    let command = if on { "LIKE" } else { "UNLIKE" };
+    bot.soundiya_slow(command, &like.argument(), READ_WITHIN)
+        .await
+        .map_err(|e| match &like {
+            LikeOf::YouTube(_) => youtube_problem(&e),
+            LikeOf::SoundCloud(_) if e.starts_with("not signed in") => {
+                "нужен вход в SoundCloud: soundiya login".to_owned()
+            }
+            LikeOf::SoundCloud(_) => unsupported(&e),
+        })?;
+    let panel = bot.panel();
+    panel
+        .liked
+        .lock()
+        .unwrap()
+        .insert(like.key(), (Instant::now(), on));
+    panel.cache.lock().unwrap().remove(like.likes().1);
+    Ok(match (&like, on) {
+        (LikeOf::SoundCloud(_), true) => "♥ в лайках SoundCloud",
+        (LikeOf::YouTube(_), true) => "♥ в «Понравившихся» YouTube",
+        (_, false) => "убрано из лайков",
+    }
+    .to_owned())
 }
 
 /// An older soundiya without the panel commands says so plainly.
@@ -997,6 +1140,37 @@ mod tests {
     }
 
     #[test]
+    fn the_heart_knows_whose_like_the_track_is() {
+        let entry = |id: u64, url: &str| Entry {
+            id,
+            artist: "A".into(),
+            title: "T".into(),
+            duration: 1,
+            art: String::new(),
+            url: url.into(),
+        };
+        let sc = LikeOf::of(&entry(42, "https://soundcloud.com/a/t")).unwrap();
+        assert_eq!((sc.argument(), sc.key()), ("sc 42".into(), "sc:42".into()));
+        let yt = LikeOf::of(&entry(
+            4503599627370500,
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        ))
+        .unwrap();
+        assert_eq!(yt.argument(), "yt dQw4w9WgXcQ");
+        assert_eq!(
+            LikeOf::of(&entry(7, "https://www.youtube.com/watch?v=bad")),
+            None
+        );
+        assert_eq!(LikeOf::of(&entry(0, "")), None);
+        let likes = r#"[{"id":42,"artist":"A","title":"T","duration":1,"art":"","url":"https://soundcloud.com/a/t","source":""},
+            {"id":9,"artist":"B","title":"V","duration":1,"art":"","url":"https://www.youtube.com/watch?v=dQw4w9WgXcQ","source":""}]"#;
+        let cleaned = clean_tracks(likes).unwrap();
+        assert!(sc.listed_in(&cleaned) && yt.listed_in(&cleaned));
+        assert!(!LikeOf::SoundCloud(43).listed_in(&cleaned));
+        assert!(!sc.listed_in("not json"));
+    }
+
+    #[test]
     fn commands_are_typed() {
         for ok in [
             r#"{"do":"toggle"}"#,
@@ -1005,6 +1179,7 @@ mod tests {
             r#"{"do":"play","ids":[1,2]}"#,
             r#"{"do":"chart","trending":true,"genre":"рок"}"#,
             r#"{"do":"search","q":"bonobo"}"#,
+            r#"{"do":"like","on":true}"#,
         ] {
             assert!(serde_json::from_str::<Cmd>(ok).is_ok(), "{ok}");
         }
@@ -1012,6 +1187,7 @@ mod tests {
             r#"{"do":"rm"}"#,
             r#"{"do":"volume","level":-1}"#,
             r#"{"do":"seek","to":"x"}"#,
+            r#"{"do":"like"}"#,
             r#"{}"#,
             "[]",
         ] {
