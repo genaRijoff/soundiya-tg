@@ -83,10 +83,12 @@ jobs:
           set -uo pipefail
           cargo build --locked
           # The suites drive the bot with fake servers on timers: one that fails is run once more,
-          # its first log kept; failing twice fails the release.
+          # its first log kept; failing twice fails the release. They run as root, as the bot
+          # does on the station: only then it hands GStreamer over to nobody, as voice.py checks.
           suite() {
-            local work; work=$(mktemp -d)
-            timeout 300 python3 "$1" target/debug/soundiya-tg "$work" > "$work.log" 2>&1
+            local work; work=$(sudo mktemp -d)
+            # shellcheck disable=SC2024  # the log is the runner's, next to the work folder
+            sudo timeout 300 python3 "$1" target/debug/soundiya-tg "$work" > "$work.log" 2>&1
             local rc=$?
             grep "^FAIL" "$work.log"
             [[ $rc -eq 0 ]] && tail -n 1 "$work.log" | grep -q "all passed" && return 0
