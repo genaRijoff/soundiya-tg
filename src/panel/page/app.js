@@ -371,10 +371,13 @@ $('sleepseg').addEventListener('click', e => {
   run($('actmsg'), '', { do: 'sleep', minutes }, minutes ? 'Колонка уснёт через ' + minutes + ' мин' : 'Таймер выключен');
 });
 
-// The queue opens under the player.
+// The queue opens under the player; in the phone's opened player, in the cover's place.
 function showQueue(on) {
   $('qpop').hidden = !on; $('qbtn').setAttribute('aria-expanded', String(on)); $('qbtn').classList.toggle('on', on);
-  if (on) { const now = $('queue').querySelector('li.now'); if (now) now.scrollIntoView({ block: 'nearest' }); }
+  $('player').classList.toggle('qopen', on);
+  // The playing track in sight: in the opened player, in the middle, with what comes next.
+  const now = on && $('queue').querySelector('li.now');
+  if (now) now.scrollIntoView({ block: $('app').classList.contains('sheet') ? 'center' : 'nearest' });
 }
 $('qbtn').addEventListener('click', () => showQueue($('qpop').hidden));
 document.addEventListener('keydown', e => {

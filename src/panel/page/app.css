@@ -421,6 +421,11 @@ textarea::placeholder { color: var(--fg3); }
   .app.sheet .np-actions { flex-wrap: nowrap; }
   .app.sheet .np-actions .chip { flex: 1 1 0; padding-left: 8px; padding-right: 8px; }
   .app.sheet #qcount { display: none; }
+  /* "Очередь" in the opened player: the cover shrinks beside the title and the list takes its
+     place, under the buttons. */
+  .app.sheet .np.qopen .np-top { flex-direction: row; align-items: center; }
+  .app.sheet .np.qopen .np-cover { width: 64px; height: 64px; margin: 0; border-radius: 10px; }
+  .app.sheet .np.qopen .queue { max-height: none; height: calc(100vh - 380px); height: calc(100svh - 380px); min-height: 160px; }
   .tiles { gap: 8px; }
   .tile { padding: 10px 12px; gap: 4px; }
   .tile .n { font-size: 20px; line-height: 24px; }
