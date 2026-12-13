@@ -51,6 +51,9 @@ pub struct Config {
     pub github_download: String,
     #[serde(default = "default_autoupdate")]
     pub autoupdate: String,
+    /// The installed soundiya, asked which release it is (`soundiya version`).
+    #[serde(default = "default_soundiya_bin")]
+    pub soundiya_bin: String,
     /// Where the bot's own releases come from, `owner/name` (the release workflow of this repo).
     #[serde(default = "default_bot_repo")]
     pub bot_repo: String,
@@ -127,6 +130,9 @@ fn default_github_download() -> String {
 fn default_autoupdate() -> String {
     crate::updates::AUTOUPDATE.to_owned()
 }
+fn default_soundiya_bin() -> String {
+    crate::updates::SOUNDIYA_BIN.to_owned()
+}
 fn default_bot_repo() -> String {
     "genaRijoff/soundiya-tg".to_owned()
 }
@@ -200,9 +206,18 @@ impl Config {
                 && p.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'_' | b'-'))
         };
-        if !path_ok(&self.autoupdate) || !path_ok(&self.gst) || !path_ok(&self.install_dir) {
+        if ![
+            &self.autoupdate,
+            &self.gst,
+            &self.install_dir,
+            &self.soundiya_bin,
+        ]
+        .iter()
+        .all(|p| path_ok(p))
+        {
             return Err(
-                "autoupdate, gst and install_dir must be absolute paths of [A-Za-z0-9/._-]".into(),
+                "autoupdate, gst, install_dir and soundiya_bin must be absolute paths of [A-Za-z0-9/._-]"
+                    .into(),
             );
         }
         if !(5..=600).contains(&self.update_wait) {
@@ -263,6 +278,7 @@ mod tests {
         assert_eq!(config.watch_issue, 0);
         assert_eq!(config.autoupdate, crate::updates::AUTOUPDATE);
         assert_eq!(config.bot_repo, "genaRijoff/soundiya-tg");
+        assert_eq!(config.soundiya_bin, "/data/opt/soundiya/soundiya");
         assert_eq!(config.install_dir, "/data/opt/soundiya-tg");
         assert_eq!(config.update_wait, 120);
         assert_eq!(config.voice, VoiceFrom::Owners);
@@ -317,6 +333,7 @@ mod tests {
             format!(r#"{{"token":"{TOKEN}","users":[42],"gst":"/x y"}}"#),
             format!(r#"{{"token":"{TOKEN}","users":[42],"install_dir":"/x;rm"}}"#),
             format!(r#"{{"token":"{TOKEN}","users":[42],"bot_repo":"x"}}"#),
+            format!(r#"{{"token":"{TOKEN}","users":[42],"soundiya_bin":"soundiya"}}"#),
             format!(r#"{{"token":"{TOKEN}","users":[42],"update_wait":1}}"#),
             format!(r#"{{"token":"{TOKEN}","users":[42],"voice":"everyone"}}"#),
             format!(r#"{{"token":"{TOKEN}","users":[42],"gemini_api":"http://evil"}}"#),

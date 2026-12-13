@@ -2257,7 +2257,11 @@ impl Bot {
 
     /// Tells the users what is new since the last check; the very first check only takes note.
     async fn check_updates(&self) {
-        let ((release, issue), bot) = tokio::join!(self.fetch_updates(), self.fetch_bot_release());
+        let ((release, issue), bot, installed) = tokio::join!(
+            self.fetch_updates(),
+            self.fetch_bot_release(),
+            updates::installed(&self.config.soundiya_bin)
+        );
         let first = Seen::load(&self.seen_path).is_none();
         let mut seen = Seen::load(&self.seen_path).unwrap_or_default();
         let news = updates::news(
@@ -2269,9 +2273,14 @@ impl Bot {
         // Offered only where the button works.
         let bot_news = updates::bot_news(&seen, bot.as_ref(), VERSION)
             .filter(|_| selfupdate::installed(&self.config.install_dir));
+        // The release already installed (by hand, say) is no news.
+        let soundiya_news = news
+            .release
+            .as_ref()
+            .filter(|r| !installed.as_ref().is_some_and(|i| i.is(r)));
         if !first {
             for &user in &self.config.users {
-                if let Some(r) = &news.release {
+                if let Some(r) = soundiya_news {
                     let (text, buttons) = release_offer(r);
                     let keyboard = serde_json::json!({ "inline_keyboard": [buttons] });
                     if let Err(e) = self.api.send(user, &text, Some(keyboard), false).await {
@@ -2309,13 +2318,20 @@ impl Bot {
                 )
                 .await;
         }
-        let ((release, issue), bot) = tokio::join!(self.fetch_updates(), self.fetch_bot_release());
+        let ((release, issue), bot, installed) = tokio::join!(
+            self.fetch_updates(),
+            self.fetch_bot_release(),
+            updates::installed(&self.config.soundiya_bin)
+        );
         let build = match self.state().await {
-            Ok(_) => "сборка с STATE (для бота)",
+            Ok(_) => "с STATE",
             Err(e) if e.contains("STATE") => "без STATE — очередь и карточка в боте не работают",
             Err(_) => "не отвечает",
         };
-        let mut text = format!("🎧 Сейчас soundiya: {build}\n");
+        let mut text = match &installed {
+            Some(i) => format!("🎧 soundiya: {} ({build})\n", view::esc(&i.name())),
+            None => format!("🎧 soundiya: версия неизвестна ({build})\n"),
+        };
         match &issue {
             Some(i) => {
                 text += &format!(
@@ -2334,6 +2350,9 @@ impl Bot {
         }
         let mut rows = Vec::new();
         match &release {
+            Some(r) if installed.as_ref().is_some_and(|i| i.is(r)) => {
+                text += "✅ Это последний релиз.\n";
+            }
             Some(r) => {
                 let (offer, buttons) = release_offer(r);
                 text += &format!("\n{offer}\n");
@@ -2567,7 +2586,7 @@ fn spoken_wait(seconds: u64) -> String {
 /// The buttons under a newer bot release.
 fn bot_buttons(tag: &str) -> serde_json::Value {
     serde_json::json!([
-        {"text": "⬇️ Обновить бота", "callback_data": format!("u:b:{tag}")},
+        {"text": "🤖 Обновить", "callback_data": format!("u:b:{tag}")},
         {"text": "✖ Пропустить", "callback_data": format!("u:k:{tag}")},
     ])
 }
@@ -2587,7 +2606,7 @@ fn release_offer(release: &Release) -> (String, serde_json::Value) {
         view::esc(&release.tag)
     );
     let buttons = serde_json::json!([
-        {"text": "⬇️ Установить soundiya", "callback_data": format!("u:i:{}", release.tag)},
+        {"text": "🎧 Установить", "callback_data": format!("u:i:{}", release.tag)},
         {"text": "✖ Не ставить", "callback_data": format!("u:s:{}", release.tag)},
     ]);
     (text, buttons)

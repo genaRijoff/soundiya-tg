@@ -4,6 +4,8 @@
 The owner asks /updates and presses "Install": the bot downloads the release files (following the
 redirect to file storage, as on github.com) and runs the station's autoupdater with SU_SOURCE.
 A stranger's press and a forged tag change nothing. The watched issue is read from issue_repo.
+0.1.20: /updates names the installed release (`soundiya version`); once the latest is installed
+it says so, without the install buttons.
 """
 import hashlib, json, os, socket, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -28,14 +30,23 @@ files = {n: f"#!/bin/sh\n# {n}\n".encode() for n in ("install.sh", "run.sh", "st
 files["soundiya"] = b"BUILD-" + TAG.encode()
 files["SHA256SUMS"] = "".join(f"{hashlib.sha256(b).hexdigest()}  {n}\n" for n, b in files.items()).encode()
 
-# A stand-in for /data/opt/soundiya-autoupdate/soundiya-autoupdate.sh: checks the files it is given.
+# The installed soundiya, as `soundiya version` names it: the previous release of the fork.
+soundiya_bin = os.path.join(WORK, "soundiya-bin")
+def installed_release(tag):
+    open(soundiya_bin, "w").write(f"#!/bin/sh\n[ \"$1\" = version ] && echo 'soundiya 0.1.11 ({tag})'\n")
+    os.chmod(soundiya_bin, 0o755)
+installed_release("v0.1.10-bot")
+
+# A stand-in for /data/opt/soundiya-autoupdate/soundiya-autoupdate.sh: checks the files it is given,
+# and the installed soundiya is then the new release.
 autoupdate = os.path.join(AU_DIR, "soundiya-autoupdate.sh")
-open(autoupdate, "w").write("""#!/bin/sh
+open(autoupdate, "w").write(f"""#!/bin/sh
 here=$(dirname "$0")
 [ "$1" = once ] && [ "$SU_AUTO_INSTALL" = 1 ] && [ -d "$SU_SOURCE" ] || exit 2
 ls "$SU_SOURCE" > "$here/files.txt"
-cd "$SU_SOURCE" && sha256sum -c SHA256SUMS >/dev/null 2>&1 || { echo "checksums failed" >> "$here/update.log"; exit 1; }
+cd "$SU_SOURCE" && sha256sum -c SHA256SUMS >/dev/null 2>&1 || {{ echo "checksums failed" >> "$here/update.log"; exit 1; }}
 echo "installed $(cat soundiya)" >> "$here/update.log"
+printf '#!/bin/sh\\necho "soundiya 0.1.11 ({TAG})"\\n' > {soundiya_bin}
 """)
 
 calls, received, lock = [], [], threading.Lock()
@@ -61,6 +72,7 @@ script = [
     [cb(OWNER, "u:i:../../etc", "UPD")],
     [],
     [cb(OWNER, f"u:i:{TAG}", "UPD")],
+    [], [msg(OWNER, "/updates")],
 ]
 st = {"n": 0, "id": 1, "UPD": None}
 
@@ -111,10 +123,10 @@ http = ThreadingHTTPServer(("127.0.0.1", 0), H); threading.Thread(target=http.se
 base = f"http://127.0.0.1:{http.server_address[1]}"
 cfg = os.path.join(WORK, "config.json")
 json.dump({"token": TOKEN, "users": [OWNER], "api": base, "github_api": base, "github_raw": base,
-           "github_download": base, "autoupdate": autoupdate, "watch_issue": 5}, open(cfg, "w")); os.chmod(cfg, 0o600)
+           "github_download": base, "autoupdate": autoupdate, "watch_issue": 5, "soundiya_bin": soundiya_bin}, open(cfg, "w")); os.chmod(cfg, 0o600)
 time.sleep(0.3)
 p = subprocess.Popen([BIN, "run", "--config", cfg, "--socket", SOCK], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-time.sleep(22); p.terminate(); out, err = p.communicate(timeout=10)
+time.sleep(28); p.terminate(); out, err = p.communicate(timeout=10)
 
 fails = []
 def check(c, w): print(("ok   " if c else "FAIL ") + w); c or fails.append(w)
@@ -126,6 +138,11 @@ listed = open(os.path.join(AU_DIR, "files.txt")).read().split() if os.path.exist
 check("/repos/genaRijoff/soundiya/releases/latest" in gets, "releases come from the fork")
 check("/repos/ShadowBlade83/soundiya/issues/5" in gets, "the watched issue is read from issue_repo")
 check(any(TAG in t and "STATE" in t for t in texts), "/updates offers the fork release with STATE")
+first = next((b for m, b in posts if m == "sendMessage" and "🎧 soundiya:" in b.get("text", "")), {})
+check("🎧 soundiya: v0.1.10-bot (с STATE)" in first.get("text", ""), "and names the installed release")
+last = [b for m, b in posts if m == "sendMessage" and "🎧 soundiya:" in b.get("text", "")][-1:]
+check(bool(last) and f"🎧 soundiya: {TAG} (с STATE)" in last[0]["text"] and "✅ Это последний релиз" in last[0]["text"]
+      and "u:i:" not in json.dumps(last[0].get("reply_markup", {})), "the latest installed: said so, no install buttons")
 check(log.count("installed BUILD-" + TAG) == 1, "installed exactly once, checksums verified by the autoupdater")
 check(sorted(listed) == sorted(files), "the autoupdater got all 7 release files")
 check(sum(1 for g in gets if g.startswith("/storage/")) == 7, "downloads followed the redirect to file storage")

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """soundiya-tg 0.1.20: the bot updates itself from its own release, end to end.
 
-The bot runs from its install folder; /updates shows the newer release with "Обновить бота". A
+The bot runs from its install folder; /updates shows the newer release with "🤖 Обновить". A
 release whose SHA256SUMS does not match is refused and nothing changes. A good one is checked,
 the installed files go to prev/, a note is left and the watchdog runs the new install.sh; the new
 version's word (self-update.ok) keeps it. Without the word in time the watchdog puts the saved

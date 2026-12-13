@@ -102,7 +102,7 @@ pub fn home(access: &Access, mode: VoiceFrom, panel: Option<(String, String)>) -
         )]));
     }
     if let Some(rows) = keyboard["inline_keyboard"].as_array_mut() {
-        rows.push(json!([button("🔄 Обновления soundiya", "x:upd")]));
+        rows.push(json!([button("🔄 Обновления", "x:upd")]));
     }
     (text, keyboard)
 }

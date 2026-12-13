@@ -14,6 +14,7 @@ use std::{
 
 pub const AUTOUPDATE: &str = "/data/opt/soundiya-autoupdate/soundiya-autoupdate.sh";
 const APP: &str = "/data/opt/soundiya";
+pub const SOUNDIYA_BIN: &str = "/data/opt/soundiya/soundiya";
 /// GitHub answers here are a few KB; anything bigger is refused.
 const MAX_BODY: usize = 1 << 20;
 /// A release file (the soundiya binary is a few MB).
@@ -36,6 +37,72 @@ pub struct Release {
     pub url: String,
     /// The release's `control.rs` knows `STATE`: the bot keeps working on it.
     pub has_state: Option<bool>,
+}
+
+/// The installed soundiya, as `soundiya version` names it: "soundiya 0.1.10 (v0.1.10-bot.6)".
+/// Builds of the fork name their release; a local build adds ", local"; older builds only
+/// give the version.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Installed {
+    pub version: String,
+    pub release: Option<String>,
+    pub local: bool,
+}
+
+impl Installed {
+    fn parse(line: &str) -> Option<Installed> {
+        let rest = line.trim().strip_prefix("soundiya ")?;
+        let (version, release) = match rest.split_once(" (") {
+            Some((version, inside)) => (version, Some(inside.strip_suffix(')')?)),
+            None => (rest, None),
+        };
+        let mut parts = release.map(|r| r.split(", ")).into_iter().flatten();
+        let release = parts.next().filter(|r| valid_tag(r)).map(str::to_owned);
+        let local = parts.any(|part| part == "local");
+        let version_ok = !version.is_empty()
+            && version.len() <= 20
+            && version
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
+        version_ok.then(|| Installed {
+            version: version.to_owned(),
+            release,
+            local,
+        })
+    }
+
+    /// How /updates names it.
+    pub fn name(&self) -> String {
+        match (&self.release, self.local) {
+            (Some(release), false) => release.clone(),
+            (Some(release), true) => format!("{release}, своя сборка"),
+            (None, _) => format!("версия {}", self.version),
+        }
+    }
+
+    /// Whether this is `release` (a local build of the same tag is the same code).
+    pub fn is(&self, release: &Release) -> bool {
+        self.release.as_deref() == Some(release.tag.as_str())
+    }
+}
+
+/// Asks the installed soundiya which release it is; `None` when it cannot say.
+pub async fn installed(bin: &str) -> Option<Installed> {
+    let output = tokio::process::Command::new(bin)
+        .arg("version")
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let output = tokio::time::timeout(Duration::from_secs(10), output)
+        .await
+        .ok()?
+        .ok()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    output
+        .status
+        .success()
+        .then(|| text.lines().next().and_then(Installed::parse))
+        .flatten()
 }
 
 /// A release of the bot itself (`selfupdate` installs it).
@@ -447,6 +514,33 @@ mod tests {
                 .issue
                 .is_none()
         );
+    }
+
+    #[test]
+    fn the_installed_soundiya_names_its_release() {
+        let fork = Installed::parse("soundiya 0.1.10 (v0.1.10-bot.6)\n").unwrap();
+        assert_eq!(fork.release.as_deref(), Some("v0.1.10-bot.6"));
+        assert!(
+            !fork.local && fork.is(&release("v0.1.10-bot.6")) && !fork.is(&release("v0.1.11-bot"))
+        );
+        assert_eq!(fork.name(), "v0.1.10-bot.6");
+        let local = Installed::parse("soundiya 0.1.10 (v0.1.10-bot.6, local)").unwrap();
+        assert!(local.local && local.is(&release("v0.1.10-bot.6")));
+        assert_eq!(local.name(), "v0.1.10-bot.6, своя сборка");
+        let commit = Installed::parse("soundiya 0.1.10 (0e67148, local)").unwrap();
+        assert!(!commit.is(&release("v0.1.10-bot.6")));
+        let old = Installed::parse("soundiya 0.1.9").unwrap();
+        assert_eq!(old.name(), "версия 0.1.9");
+        assert_eq!(old.release, None);
+        for bad in [
+            "",
+            "soundiya",
+            "other 0.1.10",
+            "soundiya 0.1.10 (v1",
+            "soundiya <b>x</b>",
+        ] {
+            assert_eq!(Installed::parse(bad), None, "{bad}");
+        }
     }
 
     #[test]
