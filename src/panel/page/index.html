@@ -83,7 +83,10 @@
             <button type="button" data-src="yt"><svg class="ic"><use href="#i-yt"/></svg>YouTube</button>
           </nav>
           <form class="search" id="searchform">
-            <input type="text" id="query" autocomplete="off" enterkeyhint="search" aria-label="Что найти">
+            <div class="field">
+              <input type="text" id="query" autocomplete="off" enterkeyhint="search" aria-label="Что найти">
+              <button class="qclear" id="qclear" type="button" aria-label="Стереть" title="Стереть" hidden><svg class="ic"><use href="#i-x"/></svg></button>
+            </div>
             <button class="btn acc" type="submit">Найти</button>
           </form>
           <div class="chips" id="recent"></div>

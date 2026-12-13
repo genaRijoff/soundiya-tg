@@ -216,6 +216,16 @@ input::placeholder { color: var(--fg3); }
 .tile .c { color: var(--fg3); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .search { display: flex; gap: 8px; margin-bottom: 10px; }
 .search input { flex: 1; }
+/* ✕ in the field: the text and the results go. */
+.search .field { position: relative; flex: 1; display: flex; min-width: 0; }
+.search .field input { min-width: 0; padding-right: 40px; }
+.qclear { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 34px; height: 34px; border: 0; border-radius: 50%;
+  background: none; color: var(--fg2); display: grid; place-items: center; cursor: pointer; }
+.qclear[hidden] { display: none; }
+.qclear:hover { color: var(--fg); }
+/* "✕ Очистить" after the recent searches: they all go. */
+.chips button.clr { border-style: dashed; color: var(--fg3); display: inline-flex; align-items: center; gap: 4px; }
+.chips button.clr .ic { width: 13px; height: 13px; }
 .results { overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--raise2) transparent; }
 .results.more { -webkit-mask-image: linear-gradient(#000 calc(100% - 28px), transparent); mask-image: linear-gradient(#000 calc(100% - 28px), transparent); }
 

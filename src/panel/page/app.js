@@ -578,13 +578,30 @@ $('srcswitch').addEventListener('click', e => { const b = e.target.closest('butt
 
 // ---- search, in the source shown ----
 function renderRecent() {
-  const queries = stored('recent-' + source, []);
-  $('recent').replaceChildren(...queries.map(q => {
+  const key = 'recent-' + source;
+  const queries = stored(key, []);
+  const chips = queries.map(q => {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = q;
-    b.onclick = () => { $('query').value = q; search(); };
+    b.onclick = () => { $('query').value = q; syncClear(); search(); };
     return b;
-  }));
+  });
+  if (queries.length) {
+    const clear = document.createElement('button'); clear.type = 'button'; clear.className = 'clr';
+    clear.title = 'Стереть историю поиска';
+    clear.innerHTML = '<svg class="ic"><use href="#i-x"/></svg>Очистить';
+    clear.onclick = () => { store(key, []); renderRecent(); };
+    chips.push(clear);
+  }
+  $('recent').replaceChildren(...chips);
 }
+// ✕ in the field: shown while there is text; it takes the text and the results away.
+function syncClear() { $('qclear').hidden = !$('query').value; }
+$('query').addEventListener('input', syncClear);
+$('qclear').addEventListener('click', () => {
+  $('query').value = ''; syncClear();
+  $('resultsbox').hidden = true;
+  $('query').focus();
+});
 function remember(q) {
   if (q.startsWith('https://')) return;
   const key = 'recent-' + source;
