@@ -79,10 +79,16 @@ def soundiya():
     if os.path.exists(SOCK): os.remove(SOCK)
     srv = socket.socket(socket.AF_UNIX); srv.bind(SOCK); srv.listen(16)
     while True:
-        c, _ = srv.accept(); line = c.recv(65536).decode().strip(); cmd, _, arg = line.partition(" ")
-        if cmd != "STATE":
-            with lock: received.append(line)
-        c.sendall(("OK " + reply_for(cmd, arg) + "\n").encode()); c.close()
+        c, _ = srv.accept()
+        try:
+            line = c.recv(65536).decode().strip(); cmd, _, arg = line.partition(" ")
+            if cmd != "STATE":
+                with lock: received.append(line)
+            c.sendall(("OK " + reply_for(cmd, arg) + "\n").encode())
+        except OSError:
+            pass  # the bot hung up: it is being stopped (a traceback then can crash Python's exit)
+        finally:
+            c.close()
 
 calls = []
 def user(uid): return {"id": uid, "is_bot": False, "first_name": "Owner"}
