@@ -65,9 +65,9 @@ pub struct Bot {
     ask_problem: Mutex<Option<String>>,
     /// When each kind of "узнай" trouble was last reported to the owners.
     ask_alerts: Mutex<HashMap<&'static str, Instant>>,
-    /// An owner's chat whose next message becomes the agent's rules ("✏️ Изменить"), and since
-    /// when.
-    rules_wait: Mutex<Option<(i64, Instant)>>,
+    /// What an owner's next message is awaited as ("✏️ Изменить" the rules, "🔑 Добавить
+    /// ключ"), in which chat, since when.
+    awaited: Mutex<Option<(i64, Input, Instant)>>,
     /// The task that waits for the YouTube code to be entered, one at a time.
     youtube_watch: Mutex<Option<tokio::task::AbortHandle>>,
 }
@@ -225,7 +225,7 @@ impl Bot {
             ask,
             ask_problem: Mutex::new(None),
             ask_alerts: Mutex::default(),
-            rules_wait: Mutex::default(),
+            awaited: Mutex::default(),
             youtube_watch: Mutex::default(),
         }
     }
@@ -544,10 +544,18 @@ impl Bot {
         else {
             return;
         };
-        // "✏️ Изменить" in the rules menu: the owner's next message is the agent's rules; a
-        // command instead cancels that.
-        let waiting = self.take_rules_wait(chat);
-        if waiting && role == Role::Owner && !text.starts_with('/') {
+        // "✏️ Изменить" in the rules menu or "🔑 Добавить ключ": the owner's next message is the
+        // agent's rules or a Gemini key; a command instead cancels that.
+        let awaited = self
+            .take_awaited(chat)
+            .filter(|_| role == Role::Owner && !text.starts_with('/'));
+        // A Gemini key never goes to a search: its message is deleted at once, and an owner's
+        // key is saved, asked for or not.
+        let key = key_in(text).or((awaited == Some(Input::Key)).then_some(text));
+        if let Some(key) = key {
+            return self.on_key(chat, message.message_id, role, key).await;
+        }
+        if awaited == Some(Input::Rules) {
             return self.save_rules(chat, text).await;
         }
         let Some(command) = text.strip_prefix('/') else {
@@ -953,17 +961,77 @@ impl Bot {
         }
     }
 
-    /// Whether `chat`'s next message was awaited as the agent's rules (for ten minutes after
-    /// "✏️ Изменить"); the wait ends either way.
-    fn take_rules_wait(&self, chat: i64) -> bool {
-        const RULES_WAIT: Duration = Duration::from_secs(10 * 60);
-        let mut wait = self.rules_wait.lock().unwrap();
-        match *wait {
-            Some((waiting, since)) if waiting == chat => {
-                *wait = None;
-                since.elapsed() < RULES_WAIT
+    /// What `chat`'s next message was awaited as (for ten minutes after the button); the wait
+    /// ends either way.
+    fn take_awaited(&self, chat: i64) -> Option<Input> {
+        const WAIT: Duration = Duration::from_secs(10 * 60);
+        let mut awaited = self.awaited.lock().unwrap();
+        match *awaited {
+            Some((waiting, input, since)) if waiting == chat => {
+                *awaited = None;
+                (since.elapsed() < WAIT).then_some(input)
             }
-            _ => false,
+            _ => None,
+        }
+    }
+
+    fn await_input(&self, chat: i64, input: Input) {
+        *self.awaited.lock().unwrap() = Some((chat, input, Instant::now()));
+    }
+
+    /// A message with a Gemini key (or what came after "🔑 Добавить ключ"): deleted from the
+    /// chat at once; an owner's key is checked with Google and saved. Only its mask is shown.
+    async fn on_key(&self, chat: i64, message_id: i64, role: Role, key: &str) {
+        let mut note = String::new();
+        if let Err(e) = self.api.delete(chat, message_id).await {
+            eprintln!("telegram: deleting a message with a key: {e}");
+            note = "\n⚠️ Не смог убрать сообщение с ключом — удали его сам.".into();
+        }
+        let back = serde_json::json!({"inline_keyboard": [[
+            {"text": "⬅️ К «узнай»", "callback_data": "x:ai"}
+        ]]});
+        let text = if role != Role::Owner {
+            format!(
+                "🔑 Это похоже на ключ Gemini — убрал его из чата. Ключи добавляет владелец.{note}"
+            )
+        } else if !crate::ask::keys::valid_key(key) {
+            format!(
+                "🔑 Это не похоже на ключ Gemini (AIza… из Google AI Studio), сообщение убрал. \
+                 Ещё раз: /admin → «узнай» → 🔑 Добавить ключ.{note}"
+            )
+        } else {
+            let mask = view::esc(&crate::ask::keys::mask(key));
+            let verdict = match self.ask.check(key).await {
+                Ok(()) => Ok("Google принял".to_owned()),
+                Err(crate::ask::gemini::Failure::Passing(detail)) => Ok(format!(
+                    "проверить у Google не удалось ({}), сохранил как есть",
+                    view::esc(&detail)
+                )),
+                Err(failure) => Err(format!(
+                    "❌ Google не принял ключ {mask}: {}",
+                    view::esc(failure.detail())
+                )),
+            };
+            match verdict.and_then(|verdict| {
+                crate::ask::keys::add(self.ask.keys_path(), key)
+                    .map(|added| (added, verdict))
+                    .map_err(|e| format!("⚠️ {}", view::esc(&e)))
+            }) {
+                Ok((crate::ask::keys::Added::New(n), verdict)) => {
+                    eprintln!("ask: key {mask} added in Telegram");
+                    format!(
+                        "✅ Ключ №{n} <code>{mask}</code> сохранён, {verdict}. Бот возьмёт его сам.{note}"
+                    )
+                }
+                Ok((crate::ask::keys::Added::Already(n), _)) => {
+                    format!("Этот ключ уже есть: №{n} <code>{mask}</code>.{note}")
+                }
+                Err(text) => text + &note,
+            }
+        };
+        let keyboard = (role == Role::Owner).then_some(back);
+        if let Err(e) = self.api.send(chat, &text, keyboard, true).await {
+            eprintln!("telegram: key reply: {e}");
         }
     }
 
@@ -1787,7 +1855,15 @@ impl Bot {
                 self.answer(query, "").await;
                 return self.updates_status(chat).await;
             }
-            ("ai", _) => Some(self.ask_menu()),
+            ("ai", _) => {
+                // Also "✖ Отмена" while a key is awaited.
+                self.take_awaited(chat);
+                Some(self.ask_menu())
+            }
+            ("aka", _) => {
+                self.await_input(chat, Input::Key);
+                Some(admin::ask_add_key())
+            }
             ("aio" | "aic", _) => {
                 let turned_off = {
                     let mut access = self.access.lock().unwrap();
@@ -1840,7 +1916,7 @@ impl Bot {
                 Some(self.youtube_menu().await)
             }
             ("ach", _) => {
-                self.take_rules_wait(chat);
+                self.take_awaited(chat);
                 Some(self.talk_menu())
             }
             ("acho", _) => {
@@ -1895,11 +1971,11 @@ impl Bot {
             }
             ("achr", _) => {
                 // Also "✖️ Отмена" while the rules are awaited.
-                self.take_rules_wait(chat);
+                self.take_awaited(chat);
                 Some(admin::talk_rules(&self.access.lock().unwrap().ask(), false))
             }
             ("achre", _) => {
-                *self.rules_wait.lock().unwrap() = Some((chat, Instant::now()));
+                self.await_input(chat, Input::Rules);
                 Some(admin::talk_rules(&self.access.lock().unwrap().ask(), true))
             }
             ("achrc", _) => {
@@ -2569,6 +2645,23 @@ impl Bot {
     }
 }
 
+/// What an owner's next message is awaited as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Input {
+    Rules,
+    Key,
+}
+
+/// A Google API key pasted into a message ("AIza…", possibly among other words): it must not
+/// become a search or the agent's rules.
+fn key_in(text: &str) -> Option<&str> {
+    text.split_whitespace()
+        .map(|word| {
+            word.trim_matches(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+        })
+        .find(|word| word.starts_with("AIza") && crate::ask::keys::valid_key(word))
+}
+
 /// "v0.1.20" → "0.1.20", as versions are shown.
 fn version_of(tag: &str) -> &str {
     tag.strip_prefix('v').unwrap_or(tag)
@@ -2687,6 +2780,23 @@ fn youtube_problem(error: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_pasted_key_is_found_and_never_searched() {
+        use super::key_in;
+        let key = "AIzaSyA-abcdefghijklmnopqrstuvwxyz01234";
+        assert_eq!(key_in(key), Some(key));
+        assert_eq!(key_in(&format!("вот ключ: «{key}».")), Some(key));
+        assert_eq!(key_in(&format!("/start {key}")), Some(key));
+        for text in [
+            "Сплин Выхода нет",
+            "AIza",
+            "AIzaSy-short",
+            "https://soundcloud.com/a/b",
+        ] {
+            assert_eq!(key_in(text), None, "{text}");
+        }
+    }
+
     #[test]
     fn youtube_is_searched_from_the_chat_by_its_name() {
         use super::youtube_query;

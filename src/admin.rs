@@ -213,11 +213,24 @@ fn key_line(key: &KeyStatus, offset: i64) -> String {
     format!("<code>{}</code> {state}", esc(&key.mask))
 }
 
-/// How to add a key: over SSH only, so it never passes through a chat.
+/// How to add a key: the button (the key passes through Telegram) or over SSH.
 pub const ADD_KEY_HELP: &str = "Ключ бесплатно выдаёт Google AI Studio (aistudio.google.com → Get API key). \
-Добавить на колонку по SSH и вставить ключ:\n\
+Добавить — «🔑 Добавить ключ» в /admin → «узнай», или по SSH, минуя Telegram:\n\
 <code>/data/opt/soundiya-tg/soundiya-tg gemini add</code>\n\
 Лимиты считаются на проект Google: ключи разных проектов складываются, одного — нет.";
+
+/// "🔑 Добавить ключ": the owner's next message is the key.
+pub fn ask_add_key() -> (String, Value) {
+    (
+        "🔑 <b>Пришли ключ Gemini следующим сообщением</b> (AIza…).\n\
+         Я сразу удалю его из чата, проверю у Google и сохраню на колонке; показываю только конец ключа.\n\
+         Ключ бесплатно: aistudio.google.com → Get API key.\n\n\
+         ⚠️ Ключ пройдёт через Telegram. Без этого — по SSH: \
+         <code>/data/opt/soundiya-tg/soundiya-tg gemini add</code>"
+            .into(),
+        json!({"inline_keyboard": [[button("✖ Отмена", "x:ai")]]}),
+    )
+}
 
 /// The "Алиса, узнай …" menu. `problem`: why questions do not reach the bot (an old soundiya).
 pub fn ask_menu(
@@ -289,12 +302,15 @@ pub fn ask_menu(
             "x:ach"
         )]),
     ];
-    if !keys.is_empty() {
-        rows.push(json!([button(
-            &format!("🔑 Удалить ключ ({}) ▸", keys.len()),
-            "x:aik"
-        )]));
-    }
+    let add = button("🔑 Добавить ключ", "x:aka");
+    rows.push(if keys.is_empty() {
+        json!([add])
+    } else {
+        json!([
+            add,
+            button(&format!("🗑 Удалить ({}) ▸", keys.len()), "x:aik")
+        ])
+    });
     rows.push(json!([button("⬅️ Назад", "x:home")]));
     (text, json!({"inline_keyboard": rows}))
 }
@@ -1030,12 +1046,21 @@ mod tests {
         assert!(text.contains("⚠️ старая soundiya"));
         assert!(text.contains("gemini add"));
         let data = datas(&keyboard);
-        for wanted in ["x:aio", "x:aiv", "x:aic", "x:ait", "x:aik", "x:home"] {
+        for wanted in [
+            "x:aio", "x:aiv", "x:aic", "x:ait", "x:aka", "x:aik", "x:home",
+        ] {
             assert!(data.contains(&wanted.to_owned()), "{wanted}");
         }
         let (text, keyboard) = ask_menu(&Settings::default(), &[], None, None, 0);
         assert!(text.contains("Ключей нет"));
         assert!(!datas(&keyboard).contains(&"x:aik".to_owned()));
+        assert!(
+            datas(&keyboard).contains(&"x:aka".to_owned()),
+            "a key can be added"
+        );
+        let (text, keyboard) = ask_add_key();
+        assert!(text.contains("следующим сообщением") && text.contains("gemini add"));
+        assert_eq!(datas(&keyboard), ["x:ai"]);
         // Every button fits Telegram's 64 bytes.
         let (_, voices) = ask_voices(&settings);
         let (_, removal) = ask_keys(&keys);
