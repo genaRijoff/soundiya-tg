@@ -31,6 +31,9 @@ pub struct Access {
     /// The web panel in the home network (`/admin`); off unless the owner turns it on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub panel: Option<bool>,
+    /// "Алиса, узнай …" (`/admin`): off, voice and copies unless the owner changes them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<crate::ask::Settings>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,6 +63,10 @@ impl Access {
 
     pub fn panel(&self) -> bool {
         self.panel.unwrap_or(false)
+    }
+
+    pub fn ask(&self) -> crate::ask::Settings {
+        self.ask.clone().unwrap_or_default()
     }
 
     pub fn speaker_messages(&self) -> bool {

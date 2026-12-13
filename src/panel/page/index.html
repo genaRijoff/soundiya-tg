@@ -9,128 +9,324 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="soundiya">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23ff5500'/%3E%3Cpath d='M26 44V20l18-4v24' fill='none' stroke='%23fff' stroke-width='5' stroke-linejoin='round'/%3E%3Ccircle cx='21' cy='44' r='6' fill='%23fff'/%3E%3Ccircle cx='39' cy='40' r='6' fill='%23fff'/%3E%3C/svg%3E">
-<meta name="theme-color" content="#ff5500">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23111116'/%3E%3Cpath d='M26 44V20l18-4v24' fill='none' stroke='%23f47a2e' stroke-width='5' stroke-linejoin='round'/%3E%3Ccircle cx='21' cy='44' r='6' fill='%23f47a2e'/%3E%3Ccircle cx='39' cy='40' r='6' fill='%23f47a2e'/%3E%3C/svg%3E">
+<meta name="theme-color" content="#111116">
+<link rel="preload" href="/manrope-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
-<div class="bg" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-<main>
-  <header>
-    <h1>sound<span>iya</span></h1>
-    <div class="headright"><div class="state" id="state"></div></div>
-  </header>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-home" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18h10.5a3.5 3.5 0 0 0 .4-6.98A5.5 5.5 0 0 0 7.3 10 4 4 0 0 0 7 18z"/></symbol>
+    <symbol id="i-speaker" viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18" rx="3"/><circle cx="12" cy="14" r="3"/><path d="M12 7.5h.01"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/><path d="M10 16l-4-4 4-4"/><path d="M6 12h10"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-repeat" viewBox="0 0 24 24"><path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M6 5h2.4v14H6zM19 5.6v12.8a.6.6 0 0 1-.92.5L9.2 12.5a.6.6 0 0 1 0-1L18.08 5.1a.6.6 0 0 1 .92.5z"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M15.6 5H18v14h-2.4zM5 5.6v12.8a.6.6 0 0 0 .92.5l8.88-6.4a.6.6 0 0 0 0-1L5.92 5.1A.6.6 0 0 0 5 5.6z"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M8 5.6v12.8a.6.6 0 0 0 .92.5l9.6-6.4a.6.6 0 0 0 0-1L8.92 5.1A.6.6 0 0 0 8 5.6z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M7 5h3.4v14H7zM13.6 5H17v14h-3.4z"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/><path fill="currentColor" stroke="none" d="M17 15.5v5l3.5-2.5z"/></symbol>
+    <symbol id="i-similar" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4"/><path d="M7.8 16.2a6 6 0 0 1 0-8.4"/><path d="M19 5a10 10 0 0 1 0 14"/><path d="M5 19A10 10 0 0 1 5 5"/></symbol>
+    <symbol id="i-open" viewBox="0 0 24 24"><path d="M14 4h6v6"/><path d="M20 4 11 13"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M6 12h12"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M6 12h12M12 6v12"/></symbol>
+    <symbol id="i-yt" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="4"/><path fill="currentColor" stroke="none" d="M10.5 9.5v5l4.3-2.5z"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l1.9 5.6L19.5 10l-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.4z"/><path d="M19 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></symbol>
+    <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></symbol>
+    <symbol id="i-tg" viewBox="0 0 24 24"><path d="M21 4 3 11l6 2 2 6 3-4 5 4z"/><path d="M9 13l12-9"/></symbol>
+    <symbol id="i-volume" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+    <symbol id="i-note" viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></symbol>
+  </defs>
+</svg>
 
-  <section class="login" id="login" hidden>
-    <h2>Вход в панель</h2>
-    <p>PIN — в Telegram-боте: /admin → «Веб-панель»</p>
-    <form id="loginform" autocomplete="off">
-      <input type="password" id="pin" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="••••••" aria-label="PIN" autocomplete="one-time-code">
-      <button class="primary" type="submit">Войти</button>
-    </form>
+<section class="gate" id="login" hidden>
+  <form class="gate-card" id="loginform" autocomplete="off">
+    <div class="brand"><span class="logo" aria-hidden="true"></span>soundiya</div>
+    <h1>Вход в панель</h1>
+    <p class="muted">PIN — в Telegram-боте: /admin → «Веб-панель»</p>
+    <input type="password" id="pin" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="••••••" aria-label="PIN" autocomplete="one-time-code">
+    <button class="btn acc" type="submit">Войти</button>
     <div class="msg" id="loginmsg"></div>
-  </section>
+  </form>
+</section>
 
-  <div id="app" hidden>
-  <section class="psearch" id="psearch" hidden>
-    <div class="whead"><b>Поиск</b><button class="icon sm" id="searchclose" type="button" title="Закрыть поиск" aria-label="Закрыть поиск">✕</button></div>
-    <form class="search" id="searchform">
-      <input type="text" id="query" placeholder="Трек, исполнитель или ссылка soundcloud.com" autocomplete="off" enterkeyhint="search">
-      <button class="primary" type="submit">Найти</button>
-    </form>
-    <div class="msg" id="searchmsg"></div>
-    <div id="results"></div>
-  </section>
-  <section class="player">
-    <button class="icon psearchbtn" id="psearchbtn" title="Поиск" aria-label="Поиск" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></button>
-    <div class="now">
-      <img class="cover" id="cover" alt="" hidden>
-      <div class="track" id="track">—</div>
-    </div>
-    <div class="seek" id="seek" title="Перемотать"><div class="bar"><i id="progress"></i></div><b class="seek-dot" id="seekdot"></b></div>
-    <div class="times"><span id="pos">0:00</span><span id="dur">0:00</span></div>
-    <div class="controls">
-      <button class="icon" data-cmd="prev" title="Назад" aria-label="Назад"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 5h2.4v14H6zM19 5.6v12.8a.6.6 0 0 1-.92.5L9.2 12.5a.6.6 0 0 1 0-1L18.08 5.1a.6.6 0 0 1 .92.5z"/></svg></button>
-      <button class="primary icon" id="toggle" data-cmd="toggle" title="Пауза / продолжить" aria-label="Пауза или продолжить"></button>
-      <button class="icon" data-cmd="next" title="Следующий" aria-label="Следующий"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M15.6 5H18v14h-2.4zM5 5.6v12.8a.6.6 0 0 0 .92.5l8.88-6.4a.6.6 0 0 0 0-1L5.92 5.1A.6.6 0 0 0 5 5.6z"/></svg></button>
-    </div>
-    <div class="controls small">
-      <button class="icon" id="repeatbtn" title="Повтор трека" aria-label="Повтор трека"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/></svg></button>
-      <button class="icon" id="sleepbtn" title="Таймер сна" aria-label="Таймер сна" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg></button>
-      <button class="icon" data-cmd="similar" title="Включить похожие треки" aria-label="Похожие треки"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4"/><path d="M7.8 16.2a6 6 0 0 1 0-8.4"/><path d="M19 5a10 10 0 0 1 0 14"/><path d="M5 19A10 10 0 0 1 5 5"/></svg></button>
-      <span class="qwrap" id="qwrap">
-        <button class="icon" id="qbtn" title="Очередь" aria-label="Очередь" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/><path d="M17 16.5v4l3-2z" fill="currentColor"/></svg></button>
-        <div class="qpop" id="qpop" hidden>
-          <div class="qhead"><b>Очередь</b><small id="qcount"></small></div>
-          <ul class="list queue" id="queue"></ul>
-          <div class="empty" id="qempty">Пусто</div>
+<div class="app" id="app" hidden>
+  <aside class="side">
+    <div class="brand"><span class="logo" id="logo" aria-hidden="true"></span>soundiya<span class="ver" id="ver"></span></div>
+    <nav class="nav" aria-label="Разделы">
+      <a href="#home" data-view="home"><svg class="ic"><use href="#i-music"/></svg>Главная</a>
+      <div class="side-h">Ассистент</div>
+      <a href="#gemini" data-view="gemini"><svg class="ic"><use href="#i-spark"/></svg><span class="navt">Gemini<small id="navagent">Витя и «узнай»</small></span></a>
+      <div class="side-h">Колонка</div>
+      <a href="#station" data-view="station"><svg class="ic"><use href="#i-speaker"/></svg>Колонка и подключения</a>
+    </nav>
+    <div class="spacer"></div>
+    <button class="navbtn logout" type="button"><svg class="ic"><use href="#i-logout"/></svg>Выйти</button>
+  </aside>
+
+  <main class="view">
+    <section class="page" id="page-home">
+      <div class="home">
+        <div class="browse">
+          <header class="ph">
+            <div class="ph-t"><h1>Главная</h1></div>
+            <a class="statusline" href="#station" id="homestatus"><i class="dot" aria-hidden="true"></i><span>колонка</span></a>
+          </header>
+          <nav class="srcswitch" id="srcswitch" aria-label="Источник">
+            <button type="button" data-src="sc"><svg class="ic"><use href="#i-cloud"/></svg>SoundCloud</button>
+            <button type="button" data-src="yt"><svg class="ic"><use href="#i-yt"/></svg>YouTube</button>
+          </nav>
+          <form class="search" id="searchform">
+            <input type="text" id="query" autocomplete="off" enterkeyhint="search" aria-label="Что найти">
+            <button class="btn acc" type="submit">Найти</button>
+          </form>
+          <div class="chips" id="recent"></div>
+
+          <section class="card" id="resultsbox" hidden>
+            <div class="card-h"><h2 id="resultstitle">Найдено</h2><div class="shelfnav"><button class="btn sm" type="button" id="resultsall">Включить все</button><button class="icon sm" type="button" id="resultsclose" aria-label="Закрыть результаты"><svg class="ic"><use href="#i-x"/></svg></button></div></div>
+            <div class="msg" id="searchmsg"></div>
+            <ul class="list" id="results"></ul>
+          </section>
+
+          <div id="src-sc">
+            <section class="quickbox" aria-label="Для вас">
+              <div class="quick" id="foryou"></div>
+              <div class="msg" id="homemsg"></div>
+            </section>
+            <div class="card notice" id="mineout" hidden>Плейлисты и избранное появятся после входа в SoundCloud на колонке: <code>soundiya login</code>.</div>
+            <div id="minein" hidden>
+              <section class="card shelfbox" id="playlistbox">
+                <div class="card-h"><h2>Плейлисты</h2></div>
+                <div class="shelf" id="playlists"></div>
+                <div class="empty" id="playlistsempty">Загружаю…</div>
+              </section>
+            </div>
+            <div class="cols">
+              <section class="card listbox" id="likesbox" hidden>
+                <div class="card-h"><h2>Избранное <small class="cnt" id="likescount"></small></h2><div class="shelfnav"><button class="playall" type="button" title="Включить все" aria-label="Включить все" id="likesall"><svg class="ic"><use href="#i-play"/></svg></button></div></div>
+                <div class="msg" id="minemsg"></div>
+                <ul class="list" id="likes"></ul>
+                <div class="empty" id="likesempty">Загружаю…</div>
+                <button class="more" type="button" hidden>Показать все</button>
+              </section>
+              <section class="card listbox" id="chartbox">
+                <div class="card-h"><h2>В тренде</h2><div class="shelfnav"><button class="playall" type="button" title="Включить все" aria-label="Включить все"><svg class="ic"><use href="#i-play"/></svg></button></div></div>
+                <div class="seg genres" id="genres" role="group" aria-label="Жанр"></div>
+                <div class="msg"></div>
+                <ul class="list" id="chart"></ul>
+                <div class="empty" id="chartempty">Загружаю…</div>
+                <button class="more" type="button" hidden>Показать все</button>
+              </section>
+            </div>
+          </div>
+
+          <div id="src-yt" hidden>
+            <section class="quickbox" aria-label="Для вас">
+              <div class="quick" id="ytforyou"></div>
+              <div class="msg" id="ytmsg"></div>
+            </section>
+            <div class="card notice" id="ytout" hidden>
+              <p>Лайки, подписки, рекомендации, история и плейлисты появятся после входа в YouTube.</p>
+              <a class="btn sm" href="#station">Войти в YouTube</a>
+            </div>
+            <div id="ytin" hidden>
+              <section class="card shelfbox" id="ytplbox">
+                <div class="card-h"><h2>Плейлисты</h2></div>
+                <div class="shelf" id="ytplaylists"></div>
+                <div class="empty" id="ytplempty">Загружаю…</div>
+              </section>
+              <div class="cols">
+                <section class="card listbox" id="ytsubsbox">
+                  <div class="card-h"><h2>Подписки <small class="cnt">новое</small></h2><div class="shelfnav"><button class="playall" type="button" title="Включить все" aria-label="Включить все"><svg class="ic"><use href="#i-play"/></svg></button></div></div>
+                  <div class="msg"></div><ul class="list"></ul><div class="empty">Загружаю…</div><button class="more" type="button" hidden>Показать все</button>
+                </section>
+                <section class="card listbox" id="ytlikesbox">
+                  <div class="card-h"><h2>Мои лайки <small class="cnt"></small></h2><div class="shelfnav"><button class="playall" type="button" title="Включить все" aria-label="Включить все"><svg class="ic"><use href="#i-play"/></svg></button></div></div>
+                  <div class="msg"></div><ul class="list"></ul><div class="empty">Загружаю…</div><button class="more" type="button" hidden>Показать все</button>
+                </section>
+                <section class="card listbox" id="ythistbox">
+                  <div class="card-h"><h2>Недавно</h2><div class="shelfnav"><button class="playall" type="button" title="Включить все" aria-label="Включить все"><svg class="ic"><use href="#i-play"/></svg></button></div></div>
+                  <div class="msg"></div><ul class="list"></ul><div class="empty">Загружаю…</div><button class="more" type="button" hidden>Показать все</button>
+                </section>
+              </div>
+            </div>
+          </div>
         </div>
-      </span>
-      <button class="icon" id="openbtn" title="Открыть трек на SoundCloud" aria-label="Открыть на SoundCloud"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"/><path d="M20 4 11 13"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg></button>
-    </div>
-    <div class="volpop">
-      <div class="volline">
-        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M4 9h4l5-4v14l-5-4H4z"/></svg>
-        <input type="range" id="volrange" min="0" max="100" step="5" value="50" aria-label="Громкость, 0–100">
-        <b id="volval">–</b>
-      </div>
-    </div>
-    <div class="volpop" id="sleeppop" hidden>
-      <div class="sleeprow">
-        <span class="hint" id="sleeptext">Таймер сна</span>
-        <div class="seg" id="sleepseg" role="group" aria-label="Таймер сна">
-          <button data-min="0">выкл</button><button data-min="15">15</button><button data-min="30">30</button><button data-min="60">60</button><button data-min="90">90</button>
+
+        <div class="rail">
+        <section class="card np" id="player" data-state="idle" aria-label="Плеер">
+          <div class="np-sheet"><button class="linkb" type="button" id="sheetclose"><svg class="ic"><use href="#i-down"/></svg>Свернуть</button><span class="muted" id="sheetq"></span></div>
+          <div class="np-top">
+            <div class="np-cover"><img id="cover" alt="" hidden><svg class="ic glyph" id="coverglyph"><use href="#i-note"/></svg></div>
+            <div class="np-info">
+              <div class="np-now"><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span><span id="source">soundcloud</span><span class="np-st" id="state"></span></div>
+              <div class="np-title" id="title">Ничего не играет</div>
+              <div class="np-artist" id="artist"></div>
+            </div>
+          </div>
+          <div class="seek" id="seek" title="Перемотать"><div class="bar"><i id="progress"></i></div><b class="seek-dot" id="seekdot"></b></div>
+          <div class="times"><span id="pos">0:00</span><span id="dur">0:00</span></div>
+          <div class="controls">
+            <button class="icon" id="repeatbtn" type="button" title="Повтор трека" aria-label="Повтор трека" aria-pressed="false"><svg class="ic"><use href="#i-repeat"/></svg></button>
+            <button class="icon" data-cmd="prev" type="button" title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-prev"/></svg></button>
+            <button class="play" id="toggle" data-cmd="toggle" type="button" title="Пауза / продолжить" aria-label="Пауза или продолжить"><svg class="ic"><use href="#i-play"/></svg></button>
+            <button class="icon" data-cmd="next" type="button" title="Следующий" aria-label="Следующий"><svg class="ic"><use href="#i-next"/></svg></button>
+            <button class="icon" id="sleepbtn" type="button" title="Таймер сна" aria-label="Таймер сна" aria-expanded="false"><svg class="ic"><use href="#i-moon"/></svg></button>
+          </div>
+          <div class="sleeprow" id="sleeppop" hidden>
+            <span class="muted" id="sleeptext">Таймер сна</span>
+            <div class="seg" id="sleepseg" role="group" aria-label="Таймер сна">
+              <button type="button" data-min="0">выкл</button><button type="button" data-min="15">15</button><button type="button" data-min="30">30</button><button type="button" data-min="60">60</button><button type="button" data-min="90">90</button>
+            </div>
+          </div>
+          <div class="vol">
+            <button class="icon sm" id="voldown" type="button" aria-label="Тише"><svg class="ic"><use href="#i-minus"/></svg></button>
+            <input type="range" id="volrange" min="0" max="100" step="5" value="50" aria-label="Громкость, 0–100">
+            <button class="icon sm" id="volup" type="button" aria-label="Громче"><svg class="ic"><use href="#i-plus"/></svg></button>
+            <b id="volval">–</b>
+          </div>
+          <div class="np-actions">
+            <button class="chip" id="qbtn" type="button" aria-expanded="false"><svg class="ic"><use href="#i-list"/></svg><span>Очередь<small id="qcount"></small></span></button>
+            <button class="chip" data-cmd="similar" type="button"><svg class="ic"><use href="#i-similar"/></svg><span>Похожее</span></button>
+            <button class="chip" id="openbtn" type="button"><svg class="ic"><use href="#i-open"/></svg><span>Открыть</span></button>
+          </div>
+          <div class="queue" id="qpop" hidden>
+            <ul class="list" id="queue"></ul>
+            <div class="empty" id="qempty">Пусто</div>
+          </div>
+          <div class="msg" id="actmsg"></div>
+        </section>
+
+        <a class="card mstatus" href="#station" id="deskstatus"><span>Память <b id="ds-mem">–</b></span><span>CPU <b id="ds-cpu">–</b></span><span>Wi‑Fi <b id="ds-wifi">–</b></span><span>/data <b id="ds-data">–</b></span></a>
         </div>
       </div>
-    </div>
-    <div class="msg" id="actmsg"></div>
-  </section>
+    </section>
 
-  <nav>
-    <button data-tab="home" class="on">Главная</button>
-    <button data-tab="mine">Моя музыка</button>
-    <button data-tab="settings">Колонка</button>
-  </nav>
+    <section class="page" id="page-gemini">
+      <header class="ph"><div class="ph-t"><h1>Gemini</h1><p class="sub" id="gsub">Разговор и «Алиса, узнай»</p></div></header>
+      <div class="msg" id="gload"></div>
+      <form id="gform" autocomplete="off" hidden>
+        <section class="card">
+          <div class="card-h"><h2 id="talktitle">Разговор с Витей</h2><button class="switch" type="button" role="switch" id="talkon" aria-checked="false" aria-label="Разговор включён"><i></i></button></div>
+          <p class="note top" id="talkhint">«Алиса, позови Витю» — и дальше можно говорить без «Алиса».</p>
+          <div class="sec">
+            <div class="sec-h"><b>Основное</b><p>Как зовут и каким голосом говорит</p></div>
+            <div class="sec-b">
+              <div class="row2">
+                <label class="f"><span>Имя</span><input type="text" id="tname" maxlength="20" autocomplete="off"></label>
+                <div class="f"><span>Он или она</span><div class="seg" id="tshe"><button type="button" data-she="0">Он</button><button type="button" data-she="1">Она</button></div></div>
+              </div>
+              <label class="f"><span>Голос</span><select id="tvoice"></select></label>
+              <div class="rowb"><button class="btn sm" type="button" id="ttest"><svg class="ic"><use href="#i-volume"/></svg>Проверить голос на колонке</button><span class="msg" id="ttestmsg"></span></div>
+            </div>
+          </div>
+          <div class="sec">
+            <div class="sec-h"><b>Характер</b><p>Детский режим и запреты действуют при любом</p></div>
+            <div class="sec-b"><div class="rcs" id="tchar" role="radiogroup" aria-label="Характер"></div></div>
+          </div>
+          <div class="sec">
+            <div class="sec-h"><b>Ребёнок и время</b><p>Возраст для детского режима и длина разговора</p></div>
+            <div class="sec-b">
+              <div class="f"><span>Сколько лет ребёнку</span><div class="seg wrap" id="tage"></div></div>
+              <div class="f"><span>Разговор длится до</span><div class="seg wrap" id="tmin"></div></div>
+            </div>
+          </div>
+          <div class="sec">
+            <div class="sec-h"><b>Свои правила</b><p>Добавляются последними и не отменяют запреты</p></div>
+            <div class="sec-b">
+              <textarea id="trules" rows="5" placeholder="Ребёнка зовут Олег, он любит поезда и космос. Хвали за интересные вопросы."></textarea>
+              <div class="rowb"><button class="linkb" type="button" id="tprompt" aria-expanded="false">Что знает Витя</button><span class="count" id="tcount"></span></div>
+              <pre class="prompt" id="tprompttext" hidden></pre>
+            </div>
+          </div>
+        </section>
 
-  <section class="tab on" id="tab-home">
-    <div class="widget">
-      <div class="whead"><b>Для вас</b></div>
-      <div class="shelf" id="foryou"></div>
-      <div class="msg" id="homemsg"></div>
-    </div>
-    <div class="widget shelfbox" id="chartbox">
-      <div class="whead"><button class="link shelftitle" id="charttitle" title="Включить всё">В тренде</button></div>
-      <div class="genres" id="genres"></div>
-      <div class="shelf" id="chart"></div>
-      <div class="empty" id="chartempty">Загружаю…</div>
-    </div>
-  </section>
+        <section class="card">
+          <div class="card-h"><h2>«Алиса, узнай»</h2><button class="switch" type="button" role="switch" id="askon" aria-checked="false" aria-label="«Алиса, узнай» включено"><i></i></button></div>
+          <p class="note top">«Алиса, узнай, …» — отвечает Gemini. Погоду, курсы и новости по-прежнему отвечает Алиса.</p>
+          <div class="sec">
+            <div class="sec-h"><b>Ответы</b><p>Каким голосом и куда ещё</p></div>
+            <div class="sec-b">
+              <label class="f"><span>Голос ответа</span><select id="avoice"></select></label>
+              <label class="check"><button class="switch sm" type="button" role="switch" id="acopy" aria-checked="false"><i></i></button>Вопросы и ответы — копией владельцу в Telegram</label>
+              <div class="rowb"><button class="btn sm" type="button" id="atest"><svg class="ic"><use href="#i-volume"/></svg>Проверить голос</button><span class="msg" id="atestmsg"></span></div>
+            </div>
+          </div>
+        </section>
 
-  <section class="tab" id="tab-mine">
-    <div class="msg" id="minemsg"></div>
-    <div id="mineout" class="notice" hidden>
-      Лайки и плейлисты появятся после входа в SoundCloud на колонке: <b>soundiya login</b> — как в инструкции soundiya.
-    </div>
-    <div id="minein" hidden>
-      <div class="shelfbox" id="playlistbox">
-        <div class="whead"><b>Плейлисты</b></div>
-        <div class="shelf" id="playlists"></div>
+        <div class="savebar" id="savebar">
+          <button class="btn acc" type="submit" id="gsave">Сохранить</button>
+          <button class="btn" type="button" id="greset">Отменить</button>
+          <span class="msg" id="gmsg"></span>
+        </div>
+      </form>
+    </section>
+
+    <section class="page" id="page-station">
+      <header class="ph"><div class="ph-t"><h1>Колонка</h1><p class="sub"><i class="dot" id="statusdot" aria-hidden="true"></i><span id="status">Яндекс Станция Мини</span></p></div></header>
+      <div class="tiles" id="tiles">
+        <div class="tile" id="t-mem"><span class="k">Память</span><span class="n">–</span><span class="bar"><i></i></span><span class="c"></span></div>
+        <div class="tile" id="t-cpu"><span class="k">Процессор</span><span class="n">–</span><span class="bar"><i></i></span><span class="c"></span></div>
+        <div class="tile" id="t-wifi"><span class="k">Wi‑Fi</span><span class="n">–</span><span class="bar"><i></i></span><span class="c"></span></div>
+        <div class="tile" id="t-data"><span class="k">Свободно на /data</span><span class="n">–</span><span class="bar"><i></i></span><span class="c"></span></div>
       </div>
-      <div class="empty" id="playlistsempty">Загружаю…</div>
-      <div class="listhead"><b>Лайки</b><button class="pill" id="likesall">Включить все</button></div>
-      <ul class="list" id="likes"></ul>
-      <div class="empty" id="likesempty">Загружаю…</div>
-    </div>
-  </section>
+      <h2 class="h2">Подключения</h2>
+      <p class="note top2">Ключи и пароли хранятся только на колонке и в браузер не отдаются.</p>
+      <div class="conns">
+        <section class="card conn">
+          <div class="conn-h"><span class="badge"><svg class="ic"><use href="#i-cloud"/></svg></span><b>SoundCloud</b></div>
+          <p>Лайки и плейлисты. Вход — на самой колонке: <code>soundiya login</code></p>
+          <span class="state" id="c-sc">–</span>
+        </section>
+        <section class="card conn">
+          <div class="conn-h"><span class="badge"><svg class="ic"><use href="#i-yt"/></svg></span><b>YouTube</b></div>
+          <p>Поиск работает без входа; лайки — после входа в аккаунт Google кодом.</p>
+          <div class="ytcode" id="ytcode" hidden>
+            <span>Открой <a id="ytcodeurl" href="https://www.google.com/device" target="_blank" rel="noopener noreferrer">google.com/device</a> и введи код</span>
+            <b id="ytcodetext"></b>
+            <small id="ytcodeleft"></small>
+          </div>
+          <div class="conn-f"><span class="state" id="c-yt">–</span><button class="btn sm" type="button" id="ytlogin">Войти</button></div>
+          <div class="msg" id="ytloginmsg"></div>
+        </section>
+        <section class="card conn">
+          <div class="conn-h"><span class="badge"><svg class="ic"><use href="#i-spark"/></svg></span><b>Gemini</b></div>
+          <p>Ключи добавляются и удаляются только в Telegram: /admin → «узнай» → ключи.</p>
+          <span class="state" id="c-keys">–</span>
+        </section>
+        <section class="card conn">
+          <div class="conn-h"><span class="badge"><svg class="ic"><use href="#i-tg"/></svg></span><b>Telegram-бот</b></div>
+          <p>Панель, PIN и настройки — в /admin.</p>
+          <span class="state" id="c-bot">–</span>
+        </section>
+      </div>
+      <section class="card"><div class="card-h"><h2>Колонка</h2></div><dl class="about" id="about"></dl></section>
+      <p class="note">PIN меняется в Telegram: /admin → «🔑 Новый PIN» — после этого все браузеры выходят. Панель открывается только из домашней сети.</p>
+      <button class="btn logout" type="button"><svg class="ic"><use href="#i-logout"/></svg>Выйти из панели</button>
+    </section>
+  </main>
 
-  <section class="tab" id="tab-settings">
-    <h2>Колонка</h2>
-    <div class="about" id="about"></div>
-    <p class="hint">PIN меняется в Telegram: /admin → «🔑 Новый PIN» — после этого все браузеры выходят. Панель открывается только из домашней сети.</p>
-    <div class="row"><button id="logout">Выйти из панели</button></div>
-  </section>
+  <div class="mini" id="mini" hidden>
+    <button class="mini-open" id="miniopen" type="button" aria-label="Открыть плеер">
+      <span class="mini-cover"><img id="minicover" alt="" hidden><svg class="ic glyph"><use href="#i-note"/></svg></span>
+      <span class="mini-t"><b id="minititle">—</b><small id="miniartist"></small></span>
+    </button>
+    <button class="play sm" id="minitoggle" data-cmd="toggle" type="button" aria-label="Пауза или продолжить"><svg class="ic"><use href="#i-play"/></svg></button>
+    <button class="icon" data-cmd="next" type="button" aria-label="Следующий"><svg class="ic"><use href="#i-next"/></svg></button>
+    <span class="mini-bar"><i id="miniprogress"></i></span>
   </div>
-</main>
+
+  <nav class="tabs" aria-label="Разделы">
+    <a href="#home" data-tab="home"><svg class="ic"><use href="#i-music"/></svg><span>Главная</span></a>
+    <a href="#gemini" data-tab="gemini"><svg class="ic"><use href="#i-spark"/></svg><span>Gemini</span></a>
+    <a href="#station" data-tab="station"><svg class="ic"><use href="#i-speaker"/></svg><span>Колонка</span></a>
+  </nav>
+</div>
 <script src="/app.js"></script>
 </body>
 </html>

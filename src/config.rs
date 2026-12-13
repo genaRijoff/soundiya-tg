@@ -60,10 +60,35 @@ pub struct Config {
     /// The web panel's port in the home network (it is turned on in `/admin`).
     #[serde(default = "default_panel_port")]
     pub panel_port: u16,
+    /// The Gemini API and its Live API ("Алиса, узнай …"); only tests change them.
+    #[serde(default = "default_gemini_api")]
+    pub gemini_api: String,
+    #[serde(default = "default_gemini_live")]
+    pub gemini_live: String,
+    /// Live models for answers in a Gemini voice, tried in this order; `ask::LIVE_MODELS` if
+    /// unset (a model Google retires can be replaced here without a new build).
+    #[serde(default)]
+    pub gemini_live_models: Option<Vec<String>>,
+    /// Text models for answers in Alice's voice; `ask::TEXT_MODELS` if unset.
+    #[serde(default)]
+    pub gemini_text_models: Option<Vec<String>>,
 }
 
 fn default_panel_port() -> u16 {
     8765
+}
+fn default_gemini_api() -> String {
+    crate::ask::gemini::DEFAULT_API.to_owned()
+}
+fn default_gemini_live() -> String {
+    crate::ask::gemini::DEFAULT_LIVE.to_owned()
+}
+/// A Gemini model name such as `gemini-4-live`.
+fn valid_model(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'-'))
 }
 
 fn yes() -> bool {
@@ -137,6 +162,20 @@ impl Config {
         {
             return Err("api and the github_* endpoints must be https:// URLs".into());
         }
+        if !secure_url(&self.gemini_api)
+            || !(self.gemini_live.starts_with("wss://")
+                || self.gemini_live.starts_with("ws://127.0.0.1"))
+        {
+            return Err("gemini_api must be an https:// URL and gemini_live a wss:// one".into());
+        }
+        for list in [&self.gemini_live_models, &self.gemini_text_models]
+            .into_iter()
+            .flatten()
+        {
+            if list.is_empty() || list.len() > 6 || !list.iter().all(|m| valid_model(m)) {
+                return Err("gemini_*_models list 1 to 6 model names such as gemini-4-live".into());
+            }
+        }
         // The autoupdate path goes into a shell command.
         let path_ok = |p: &str| {
             p.starts_with('/')
@@ -202,6 +241,26 @@ mod tests {
         assert_eq!(config.autoupdate, crate::updates::AUTOUPDATE);
         assert_eq!(config.voice, VoiceFrom::Owners);
         assert_eq!(config.gst, "/system/vendor/quasar/maind");
+        assert_eq!(
+            config.gemini_api,
+            "https://generativelanguage.googleapis.com"
+        );
+        assert_eq!(
+            config.gemini_live,
+            "wss://generativelanguage.googleapis.com"
+        );
+        assert_eq!(config.gemini_live_models, None);
+        let file = write(
+            0o600,
+            &format!(
+                r#"{{"token":"{TOKEN}","users":[42],"gemini_live_models":["gemini-5-live"],"gemini_api":"http://127.0.0.1:9","gemini_live":"ws://127.0.0.1:9"}}"#
+            ),
+        );
+        let config = Config::load(file.path()).unwrap();
+        assert_eq!(
+            config.gemini_live_models,
+            Some(vec!["gemini-5-live".to_owned()])
+        );
     }
 
     #[test]
@@ -231,6 +290,10 @@ mod tests {
             format!(r#"{{"token":"{TOKEN}","users":[42],"autoupdate":"relative.sh"}}"#),
             format!(r#"{{"token":"{TOKEN}","users":[42],"gst":"/x y"}}"#),
             format!(r#"{{"token":"{TOKEN}","users":[42],"voice":"everyone"}}"#),
+            format!(r#"{{"token":"{TOKEN}","users":[42],"gemini_api":"http://evil"}}"#),
+            format!(r#"{{"token":"{TOKEN}","users":[42],"gemini_live":"ws://evil"}}"#),
+            format!(r#"{{"token":"{TOKEN}","users":[42],"gemini_live_models":[]}}"#),
+            format!(r#"{{"token":"{TOKEN}","users":[42],"gemini_text_models":["models/x y"]}}"#),
         ] {
             let file = write(0o600, &text);
             assert!(Config::load(file.path()).is_err(), "{text}");

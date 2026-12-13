@@ -3,24 +3,36 @@
 // page as text (textContent), never as markup.
 
 const $ = id => document.getElementById(id);
-const ICON_PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5.6v12.8a.6.6 0 0 0 .92.5l9.6-6.4a.6.6 0 0 0 0-1L8.92 5.1A.6.6 0 0 0 8 5.6z"/></svg>';
-const ICON_PAUSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M7 5h3.4v14H7zM13.6 5H17v14h-3.4z"/></svg>';
 const GLYPH_NOTE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>';
 const GLYPH_LIKES = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 21s-7.5-4.6-9.5-9.3C1.2 8.6 3.3 5 6.8 5c2 0 3.4 1.1 4.2 2.3h2C13.8 6.1 15.2 5 17.2 5c3.5 0 5.6 3.6 4.3 6.7C19.5 16.4 12 21 12 21z"/></svg>';
 const GLYPH_WAVE = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.2 6.3L20.5 10l-6.3 2.2L12 18.5l-2.2-6.3L3.5 10l6.3-1.7z"/><path d="M19 15l.9 2.4 2.4.9-2.4.9L19 21.6l-.9-2.4-2.4-.9 2.4-.9z"/></svg>';
 const GLYPH_SIMILAR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4"/><path d="M7.8 16.2a6 6 0 0 1 0-8.4"/><path d="M19 5a10 10 0 0 1 0 14"/><path d="M5 19A10 10 0 0 1 5 5"/></svg>';
+const GLYPH_MIX = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.5"/><path d="M12 3.5v3M20.5 12h-3"/></svg>';
+const GLYPH_STAR = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg>';
 // The words soundiya knows for genres (its voice commands use the same).
 const GENRES = [['Всё', ''], ['Хип-хоп', 'хип-хоп'], ['Электроника', 'электроника'], ['Хаус', 'хаус'], ['Техно', 'техно'],
   ['Рок', 'рок'], ['Поп', 'поп'], ['Джаз', 'джаз'], ['Эмбиент', 'эмбиент'], ['Классика', 'классика']];
 const QUEUE = 25;
+const SHOWN = 5;          // rows of a list before «Показать все»
+const RECENT = 6;         // searches kept per source
+const SOURCES = { soundcloud: 'SoundCloud', youtube: 'YouTube' };
+const VIEWS = ['home', 'gemini', 'station'];
+const PHONE = matchMedia('(max-width: 860px)');
 
 let player = null;        // the last /api/state
 let clock = { pos: 0, at: 0, dur: 0, running: false };
 let queueSig = '';
 let genre = '';
-let chartTracks = [], likeTracks = [];
+let chartTracks = [], likeTracks = [], resultTracks = [], resultSource = 'sc';
 let signedIn = null;      // SoundCloud account on the speaker
-let polling = null;
+let polling = null, stationPolling = null;
+let view = 'home';
+let source = 'sc';        // the source the home page shows: sc or yt
+
+// The browser's own storage is a convenience (the source chosen, recent searches): it may be
+// missing or full, and nothing breaks then.
+function stored(key, fallback) { try { const v = localStorage.getItem(key); return v === null ? fallback : JSON.parse(v); } catch (e) { return fallback; } }
+function store(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* not kept */ } }
 
 // ---- talking to the speaker ----
 async function api(path, body) {
@@ -51,18 +63,35 @@ async function run(el, label, body, done) {
 
 function mmss(sec) {
   sec = Math.max(0, Math.floor(sec || 0));
-  return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = String(sec % 60).padStart(2, '0');
+  return h ? h + ':' + String(m).padStart(2, '0') + ':' + s : m + ':' + s;
 }
+// Covers only from SoundCloud's and YouTube's image servers (the page's CSP says the same).
+function okArt(url) { return /^https:\/\/([a-z0-9.-]+\.sndcdn\.com|i\.ytimg\.com)\//.test(url || ''); }
 // SoundCloud covers come in sizes: the list size is small, the player wants a bigger one.
 function artSize(url, size) { return url ? url.replace(/-large\.(jpg|png)$/, '-' + size + '.$1') : ''; }
-function okArt(url) { return /^https:\/\/[a-z0-9.-]+\.sndcdn\.com\//.test(url || ''); }
+function okPage(url) { return /^https:\/\/(soundcloud\.com\/|www\.youtube\.com\/watch\?v=)/.test(url || ''); }
+function setIcon(button, name) {
+  if (button.dataset.icon === name) return;
+  button.dataset.icon = name;
+  button.querySelector('use').setAttribute('href', '#i-' + name);
+}
+// An <img> that shows `url`, or hides itself (the glyph under it shows) when there is none.
+function setCover(img, url) {
+  if (!url) { img.hidden = true; img.removeAttribute('src'); delete img.dataset.src; return; }
+  if (img.dataset.src === url) return;
+  img.dataset.src = url;
+  img.referrerPolicy = 'no-referrer';
+  img.onload = () => { img.hidden = false; };
+  img.onerror = () => { img.hidden = true; };
+  img.src = url;
+}
 
 // ---- sign-in ----
 function showLogin() {
   stopPolling();
   $('app').hidden = true;
   $('login').hidden = false;
-  $('state').textContent = '';
   setTimeout(() => $('pin').focus(), 50);
 }
 $('loginform').addEventListener('submit', async e => {
@@ -76,7 +105,44 @@ $('loginform').addEventListener('submit', async e => {
   show($('loginmsg'), '');
   start();
 });
-$('logout').addEventListener('click', async () => { await api('/api/logout', {}); showLogin(); });
+document.querySelectorAll('.logout').forEach(b => b.addEventListener('click', async () => { await api('/api/logout', {}); showLogin(); }));
+
+// ---- pages ----
+function go(name) {
+  // Older links: the music pages are the home page now.
+  if (name === 'soundcloud' || name === 'youtube' || name === 'music') { setSource(name === 'youtube' ? 'yt' : stored('source', 'sc')); name = 'home'; }
+  view = VIEWS.includes(name) ? name : 'home';
+  const mark = (a, on) => {
+    a.classList.toggle('on', on);
+    if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  };
+  document.querySelectorAll('[data-view]').forEach(a => mark(a, a.dataset.view === view));
+  document.querySelectorAll('[data-tab]').forEach(a => mark(a, a.dataset.tab === view));
+  document.querySelectorAll('.page').forEach(p => p.classList.toggle('on', p.id === 'page-' + view));
+  closeSheet();
+  renderMini();
+  refreshStation();
+  if (view === 'station') { refreshYouTube(); loadSettings(); }
+  if (view === 'gemini') loadSettings();
+  window.scrollTo({ top: 0 });
+}
+window.addEventListener('hashchange', () => go(location.hash.slice(1)));
+
+// ---- the whole player as a sheet over the page (on a phone) ----
+function openSheet() {
+  if (!PHONE.matches) { if (view !== 'home') location.hash = '#home'; return; }
+  $('app').classList.add('sheet');
+  document.body.style.overflow = 'hidden';
+  renderMini();
+}
+function closeSheet() {
+  $('app').classList.remove('sheet');
+  document.body.style.overflow = '';
+  renderMini();
+}
+$('miniopen').addEventListener('click', openSheet);
+$('sheetclose').addEventListener('click', closeSheet);
+PHONE.addEventListener('change', () => { closeSheet(); renderMini(); });
 
 // ---- the player ----
 function current() { return player && player.index > 0 ? player.queue[player.index - 1] : null; }
@@ -87,47 +153,68 @@ function drawPosition() {
   $('pos').textContent = mmss(pos);
   const pct = clock.dur ? Math.min(100, pos / clock.dur * 100) : 0;
   if (!seekDrag) { $('progress').style.width = pct + '%'; $('seekdot').style.left = pct + '%'; }
+  $('miniprogress').style.width = pct + '%';
 }
 setInterval(drawPosition, 500);
+
+function stateText(s) {
+  if (s.voice) return '🎙 голосовое сообщение';
+  if (s.state === 'loading') return 'загружаю трек…';
+  if (s.state === 'paused') return 'пауза';
+  return s.sleep ? 'сон через ' + s.sleep + ' мин' : '';
+}
 
 function renderPlayer(s) {
   player = s;
   const t = current();
-  const names = { loading: 'загружаю трек…', idle: '' };
-  const st = $('state');
-  st.classList.toggle('busy', s.state === 'loading');
-  if (s.voice) st.textContent = '🎙 голосовое сообщение';
-  else if (s.state === 'loading') { st.innerHTML = '<i class="spin" aria-hidden="true"></i>'; st.append(names.loading); }
-  else st.textContent = s.sleep ? 'сон через ' + s.sleep + ' мин' : '';
-  document.querySelector('.bar').classList.toggle('busy', s.state === 'loading');
-  $('track').textContent = t ? t.artist + ' — ' + t.title : (s.state === 'idle' ? 'Ничего не играет' : '—');
-  const cover = $('cover');
-  const art = t && okArt(t.art) ? artSize(t.art, 't300x300') : '';
-  if (!art) { cover.hidden = true; cover.removeAttribute('src'); delete cover.dataset.src; }
-  else if (cover.dataset.src !== art) {
-    cover.dataset.src = art;
-    cover.onload = () => { cover.hidden = false; };
-    cover.onerror = () => { cover.hidden = true; };
-    cover.src = art;
-  }
+  const idle = !t || s.state === 'idle';
+  $('player').dataset.state = idle ? 'idle' : s.state;
+  $('mini').dataset.state = $('player').dataset.state;
+  $('source').textContent = t ? SOURCES[t.source] || SOURCES.soundcloud : '';
+  $('state').textContent = stateText(s);
+  $('seek').querySelector('.bar').classList.toggle('busy', s.state === 'loading');
+  $('title').textContent = t ? t.title : 'Ничего не играет';
+  $('artist').textContent = t ? t.artist : 'Включи что-нибудь или скажи Алисе';
+  const art = t && okArt(t.art) ? artSize(t.art, 't500x500') : '';
+  setCover($('cover'), art);
   $('dur').textContent = mmss(t ? t.duration : 0);
   clock = { pos: s.position || 0, at: Date.now(), dur: t ? t.duration : 0, running: s.state === 'playing' };
   drawPosition();
   const want = s.state === 'playing' ? 'pause' : 'play';
-  if ($('toggle').dataset.icon !== want) { $('toggle').dataset.icon = want; $('toggle').innerHTML = want === 'pause' ? ICON_PAUSE : ICON_PLAY; }
+  setIcon($('toggle'), want);
+  setIcon($('minitoggle'), want);
   $('repeatbtn').classList.toggle('on', !!s.repeat);
-  $('openbtn').disabled = !(t && t.url);
-  if (!volDragging && typeof s.volume === 'number') { $('volrange').value = s.volume; $('volval').textContent = s.volume; }
-  for (const b of $('sleepseg').children) {
-    const m = Number(b.dataset.min);
-    b.classList.toggle('on', m === 0 ? !s.sleep : false);
-  }
+  $('repeatbtn').setAttribute('aria-pressed', String(!!s.repeat));
+  $('openbtn').disabled = !(t && okPage(t.url));
+  $('openbtn').title = t && t.source === 'youtube' ? 'Открыть на YouTube' : 'Открыть на SoundCloud';
+  if (!volDragging && typeof s.volume === 'number') setVolume(s.volume);
+  for (const b of $('sleepseg').children) b.classList.toggle('on', Number(b.dataset.min) === 0 && !s.sleep);
   $('sleeptext').textContent = s.sleep ? 'Сон через ' + s.sleep + ' мин' : 'Таймер сна';
   $('sleepbtn').classList.toggle('on', !$('sleeppop').hidden || !!s.sleep);
+  $('sheetq').textContent = s.queue.length && s.index ? 'очередь ' + s.index + '/' + s.queue.length : '';
   renderQueue(s);
+  renderMini();
   markPlaying();
   if (signedIn !== s.signed_in) { signedIn = s.signed_in; renderForYou(); loadMine(); }
+  setState($('c-sc'), s.signed_in ? 'вход выполнен' : 'без входа: лайки и плейлисты недоступны', s.signed_in);
   renderAbout(s);
+  renderYtForYou();
+  online(true);
+}
+
+// The mini player: on a phone everywhere but under the settings' save bar (a tap opens the
+// whole player); on a computer on the pages without the whole player.
+function renderMini() {
+  const t = current();
+  const playing = !!t && !!player && player.state !== 'idle';
+  const sheet = $('app').classList.contains('sheet');
+  const show = playing && !sheet && view !== 'gemini' && (PHONE.matches || view !== 'home');
+  $('mini').hidden = !show;
+  $('app').classList.toggle('withmini', show);
+  if (!show) return;
+  $('minititle').textContent = t.title;
+  $('miniartist').textContent = t.artist + ' · ' + (SOURCES[t.source] || SOURCES.soundcloud) + (player.state === 'paused' ? ' · пауза' : '');
+  setCover($('minicover'), okArt(t.art) ? t.art : '');
 }
 
 function renderQueue(s) {
@@ -138,7 +225,7 @@ function renderQueue(s) {
   q.replaceChildren(...s.queue.map((t, i) => trackItem(t, String(i + 1), () => jump(i + 1),
     i + 1 === s.index && s.state !== 'idle' ? 'now' : '')));
   $('qempty').style.display = s.queue.length ? 'none' : 'block';
-  $('qcount').textContent = s.queue.length && s.index ? s.index + ' из ' + s.queue.length : '';
+  $('qcount').textContent = s.queue.length && s.index ? ' ' + s.index + '/' + s.queue.length : '';
 }
 // The track that plays is marked wherever it is listed: search, likes, charts, the queue.
 let markedId = null;
@@ -152,12 +239,21 @@ function markPlaying() {
     el.classList.toggle('playing', el.dataset.id === id);
   });
 }
-async function jump(n) { await run($('actmsg'), 'Включаю…', { do: 'jump', n }); showQueue(false); }
+async function jump(n) { await run($('actmsg'), 'Включаю…', { do: 'jump', n }); }
+
+let reachable = true;
+function online(ok) {
+  reachable = ok;
+  $('logo').classList.toggle('off', !ok);
+  $('statusdot').classList.toggle('off', !ok);
+  renderHomeStatus();
+}
 
 async function refresh() {
   const s = await api('/api/state');
   if (s.error) {
     if ($('app').hidden) return;
+    online(false);
     $('state').textContent = s.error === 'нужен PIN' ? '' : s.error;
     return;
   }
@@ -166,11 +262,16 @@ async function refresh() {
 function startPolling() {
   stopPolling();
   polling = setInterval(() => { if (!document.hidden) refresh(); }, 1500);
+  stationPolling = setInterval(() => { if (!document.hidden) refreshStation(); }, 5000);
 }
-function stopPolling() { if (polling) clearInterval(polling); polling = null; }
+function stopPolling() {
+  if (polling) clearInterval(polling);
+  if (stationPolling) clearInterval(stationPolling);
+  polling = stationPolling = null;
+}
 document.addEventListener('visibilitychange', () => { if (!document.hidden && polling) refresh(); });
 
-// Buttons with data-cmd: prev, toggle, next, similar.
+// Buttons with data-cmd: prev, toggle, next, similar (in the player and the mini player).
 document.querySelectorAll('[data-cmd]').forEach(b => b.addEventListener('click', async () => {
   b.classList.add('pending');
   const labels = { similar: 'Подбираю похожие…' };
@@ -180,7 +281,7 @@ document.querySelectorAll('[data-cmd]').forEach(b => b.addEventListener('click',
 $('repeatbtn').addEventListener('click', () => run($('actmsg'), '', { do: 'repeat', on: !(player && player.repeat) }));
 $('openbtn').addEventListener('click', () => {
   const t = current();
-  if (t && /^https:\/\/soundcloud\.com\//.test(t.url)) window.open(t.url, '_blank', 'noopener,noreferrer');
+  if (t && okPage(t.url)) window.open(t.url, '_blank', 'noopener,noreferrer');
 });
 
 // Seek: press or drag on the bar.
@@ -208,21 +309,32 @@ $('seek').addEventListener('pointerup', async e => {
 });
 $('seek').addEventListener('pointercancel', () => { seekDrag = false; $('seek').classList.remove('drag'); });
 
-// Volume and the sleep timer.
+// Volume: the slider, − and +; sent once it stops moving.
 let volDragging = false, volTimer = null;
-$('sleepbtn').addEventListener('click', () => {
-  const open = $('sleeppop').hidden;
-  $('sleeppop').hidden = !open; $('sleepbtn').setAttribute('aria-expanded', String(open));
-  $('sleepbtn').classList.toggle('on', open || !!(player && player.sleep));
-});
-$('volrange').addEventListener('input', () => {
+function setVolume(level) {
+  const r = $('volrange');
+  r.value = level;
+  r.style.setProperty('--p', level + '%');
+  $('volval').textContent = level;
+}
+function sendVolume(level) {
   volDragging = true;
-  $('volval').textContent = $('volrange').value;
+  setVolume(level);
   clearTimeout(volTimer);
   volTimer = setTimeout(async () => {
     await cmd({ do: 'volume', level: Number($('volrange').value) });
     volDragging = false;
   }, 250);
+}
+$('volrange').addEventListener('input', () => sendVolume(Number($('volrange').value)));
+$('voldown').addEventListener('click', () => sendVolume(Math.max(0, Number($('volrange').value) - 5)));
+$('volup').addEventListener('click', () => sendVolume(Math.min(100, Number($('volrange').value) + 5)));
+
+// The sleep timer.
+$('sleepbtn').addEventListener('click', () => {
+  const open = $('sleeppop').hidden;
+  $('sleeppop').hidden = !open; $('sleepbtn').setAttribute('aria-expanded', String(open));
+  $('sleepbtn').classList.toggle('on', open || !!(player && player.sleep));
 });
 $('sleepseg').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -230,72 +342,83 @@ $('sleepseg').addEventListener('click', e => {
   run($('actmsg'), '', { do: 'sleep', minutes }, minutes ? 'Колонка уснёт через ' + minutes + ' мин' : 'Таймер выключен');
 });
 
-// The queue pops over the player.
-let qTimer = null;
+// The queue opens under the player.
 function showQueue(on) {
-  clearTimeout(qTimer);
   $('qpop').hidden = !on; $('qbtn').setAttribute('aria-expanded', String(on)); $('qbtn').classList.toggle('on', on);
-  if (on) { const now = $('queue').querySelector('li.now'); if (now) now.scrollIntoView({ block: 'center' }); }
+  if (on) { const now = $('queue').querySelector('li.now'); if (now) now.scrollIntoView({ block: 'nearest' }); }
 }
-// With a mouse the list opens on hover and a click keeps it open; on a touch screen a tap toggles it.
-const HOVER = matchMedia('(hover: hover)').matches;
-$('qbtn').addEventListener('click', () => showQueue(HOVER ? true : $('qpop').hidden));
-if (HOVER) {
-  $('qwrap').addEventListener('mouseenter', () => showQueue(true));
-  $('qwrap').addEventListener('mouseleave', () => { qTimer = setTimeout(() => showQueue(false), 350); });
-}
-document.addEventListener('click', e => { if (!$('qpop').hidden && !$('qwrap').contains(e.target)) showQueue(false); });
-
-// ---- search ----
-function openSearch() { $('psearch').hidden = false; window.scrollTo({ top: 0, behavior: 'smooth' }); $('psearchbtn').classList.add('on'); $('psearchbtn').setAttribute('aria-expanded', 'true'); setTimeout(() => $('query').focus(), 30); }
-function closeSearch() { $('psearch').hidden = true; $('psearchbtn').classList.remove('on'); $('psearchbtn').setAttribute('aria-expanded', 'false'); }
-$('psearchbtn').addEventListener('click', () => { if ($('psearch').hidden) openSearch(); else closeSearch(); });
-$('searchclose').addEventListener('click', closeSearch);
+$('qbtn').addEventListener('click', () => showQueue($('qpop').hidden));
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
-  if (!$('psearch').hidden) closeSearch();
-  if (!$('qpop').hidden) showQueue(false);
-});
-$('searchform').addEventListener('submit', async e => {
-  e.preventDefault();
-  const q = $('query').value.trim();
-  if (!q) return;
-  const box = $('results');
-  box.replaceChildren();
-  busy($('searchmsg'), q.startsWith('https://') ? 'Открываю ссылку…' : 'Ищу…');
-  const r = await list({ kind: 'find', q });
-  if (r.error) { show($('searchmsg'), r.error, true); return; }
-  if (!r.length) { show($('searchmsg'), 'Ничего не нашлось', true); return; }
-  show($('searchmsg'), '');
-  const ul = document.createElement('ul'); ul.className = 'list';
-  ul.append(...r.map((t, i) => trackItem(t, mmss(t.duration), () => playFrom(r, i, $('searchmsg')))));
-  box.append(ul);
-  box.scrollTop = 0;
-  fitResults();
-  markPlaying();
+  if ($('app').classList.contains('sheet')) closeSheet();
+  else if (!$('qpop').hidden) showQueue(false);
 });
 
-// Four results are seen at once, with a glimpse of the fifth to show that the rest scroll.
-const RESULTS_SHOWN = 4;
-function fitResults() {
-  const box = $('results'), rows = box.querySelectorAll('li');
-  box.style.maxHeight = '';
-  box.classList.remove('more');
-  if (rows.length <= RESULTS_SHOWN) return;
-  const top = rows[0].getBoundingClientRect().top;
-  const next = rows[RESULTS_SHOWN].getBoundingClientRect().top;
-  box.style.maxHeight = Math.round(next - top + 22) + 'px';
-  fadeResults();
+// ---- the speaker's numbers: tiles on the speaker's page, one line on the home page ----
+let station = null;
+function tile(id, number, unit, fill, caption, level) {
+  const el = $(id);
+  const n = el.querySelector('.n');
+  n.textContent = number;
+  if (unit) { const u = document.createElement('small'); u.textContent = unit; n.append(u); }
+  el.querySelector('.bar i').style.width = Math.max(0, Math.min(100, fill || 0)) + '%';
+  el.querySelector('.c').textContent = caption || '';
+  el.classList.toggle('warn', level === 'warn');
+  el.classList.toggle('bad', level === 'bad');
 }
-// The glimpse of the next row fades out until the list is scrolled to its end.
-function fadeResults() {
-  const box = $('results');
-  box.classList.toggle('more', box.scrollHeight - box.scrollTop - box.clientHeight > 4);
+function wifiWord(dbm) {
+  if (dbm >= -55) return 'сигнал отличный';
+  if (dbm >= -67) return 'сигнал хороший';
+  if (dbm >= -75) return 'сигнал слабый';
+  return 'сигнал очень слабый';
 }
-$('results').addEventListener('scroll', fadeResults, { passive: true });
-window.addEventListener('resize', () => { if (!$('psearch').hidden) fitResults(); });
+function uptimeText(sec) {
+  const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
+  return d ? d + ' д ' + h + ' ч' : h ? h + ' ч ' + m + ' мин' : m + ' мин';
+}
+const has = v => typeof v === 'number';
+function renderStation(s) {
+  station = s;
+  if (has(s.mem_used) && has(s.mem_total)) {
+    const pct = s.mem_used / s.mem_total * 100;
+    tile('t-mem', String(s.mem_used), 'из ' + s.mem_total + ' МБ', pct, 'свободно ' + (s.mem_total - s.mem_used) + ' МБ', pct > 90 ? 'warn' : '');
+  } else tile('t-mem', '–', '', 0, 'нет данных');
+  if (has(s.cpu)) tile('t-cpu', String(s.cpu), '%', s.cpu, 'загрузка', s.cpu > 90 ? 'warn' : '');
+  else tile('t-cpu', '–', '', 0, 'считаю…');
+  if (has(s.wifi)) tile('t-wifi', String(s.wifi).replace('-', '−'), 'дБм', (s.wifi + 90) / 60 * 100, wifiWord(s.wifi), s.wifi < -75 ? 'warn' : '');
+  else tile('t-wifi', '–', '', 0, 'нет данных');
+  if (has(s.data_free) && has(s.data_total)) {
+    const low = s.data_free < 5;
+    tile('t-data', String(s.data_free), 'МБ', (s.data_total - s.data_free) / s.data_total * 100,
+      low ? 'мало места: обновления могут не встать' : 'из ' + s.data_total + ' МБ', low ? 'bad' : '');
+  } else tile('t-data', '–', '', 0, 'нет данных');
+  $('ds-mem').textContent = has(s.mem_used) ? s.mem_used + ' МБ' : '–';
+  $('ds-cpu').textContent = has(s.cpu) ? s.cpu + '%' : '–';
+  $('ds-wifi').textContent = has(s.wifi) ? String(s.wifi).replace('-', '−') : '–';
+  $('ds-data').textContent = has(s.data_free) ? s.data_free + ' МБ' : '–';
+  $('ver').textContent = s.bot ? 'v' + s.bot : '';
+  setState($('c-bot'), s.bot ? 'работает · версия ' + s.bot : 'работает', true);
+  $('status').textContent = 'Яндекс Станция Мини' + (s.bot ? ' · бот ' + s.bot : '') + (has(s.uptime) ? ' · работает ' + uptimeText(s.uptime) : '');
+  renderHomeStatus();
+}
+// One line for the home page: all fine, or the one thing to look at.
+function renderHomeStatus() {
+  const s = station || {};
+  let text = 'колонка в порядке', bad = false;
+  if (!reachable) { text = 'нет связи с колонкой'; bad = true; }
+  else if (has(s.data_free) && s.data_free < 5) { text = 'мало места на колонке'; bad = true; }
+  else if (has(s.mem_used) && has(s.mem_total) && s.mem_used / s.mem_total > .9) { text = 'память колонки на пределе'; bad = true; }
+  else if (has(s.wifi) && s.wifi < -75) { text = 'слабый Wi‑Fi'; bad = true; }
+  const el = $('homestatus');
+  el.querySelector('span').textContent = text + ' ›';
+  el.querySelector('.dot').classList.toggle('off', bad);
+}
+async function refreshStation() {
+  const s = await api('/api/station');
+  if (!s.error) renderStation(s);
+}
 
-// ---- lists, cards ----
+// ---- lists and cards ----
 function artBox(url, cls) {
   if (okArt(url)) {
     const img = document.createElement('img');
@@ -321,8 +444,19 @@ function trackItem(t, right, onclick, cls) {
   return li;
 }
 
+// A low button of «Для вас»: a glyph, a title, a line under it.
+function quick(glyph, title, sub, onclick) {
+  const b = document.createElement('button'); b.className = 'qb'; b.type = 'button'; b.onclick = onclick; b.title = title;
+  const g = document.createElement('span'); g.className = 'qg'; g.innerHTML = glyph;
+  const t = document.createElement('span'); t.className = 'qt';
+  const tb = document.createElement('b'); tb.textContent = title;
+  const sm = document.createElement('small'); sm.textContent = sub || '';
+  t.append(tb, sm); b.append(g, t);
+  return b;
+}
+
 function card(art, title, sub, onclick, glyph) {
-  const b = document.createElement('button'); b.className = 'card'; b.type = 'button'; b.onclick = onclick; b.title = title;
+  const b = document.createElement('button'); b.className = 'item'; b.type = 'button'; b.onclick = onclick; b.title = title;
   const c = document.createElement('div'); c.className = 'cv';
   if (okArt(art)) {
     const img = document.createElement('img'); img.alt = ''; img.loading = 'lazy'; img.referrerPolicy = 'no-referrer';
@@ -336,9 +470,9 @@ function card(art, title, sub, onclick, glyph) {
   return b;
 }
 
-// ‹ › and «Все» next to a shelf's title, as on the author's panel.
+// ‹ › and «Все» next to a shelf's title.
 function shelfNav(box) {
-  const row = box.querySelector('.shelf'), head = box.querySelector('.whead');
+  const row = box.querySelector('.shelf'), head = box.querySelector('.card-h');
   const by = d => () => row.scrollBy({ left: d * row.clientWidth * .85, behavior: 'smooth' });
   const btn = (text, label, fn, cls) => {
     const b = document.createElement('button'); b.type = 'button'; b.className = cls; b.textContent = text;
@@ -346,32 +480,121 @@ function shelfNav(box) {
   };
   const all = btn('Все', 'Показать все', () => {
     box.classList.toggle('all'); all.textContent = box.classList.contains('all') ? 'Свернуть' : 'Все';
-  }, 'pill');
+  }, 'btn sm');
   const nav = document.createElement('div'); nav.className = 'shelfnav';
   nav.append(btn('‹', 'Назад', by(-1), 'icon sm'), btn('›', 'Дальше', by(1), 'icon sm'), all);
   head.append(nav);
 }
-shelfNav($('chartbox'));
-shelfNav($('playlistbox'));
+['playlistbox', 'ytplbox'].forEach(id => shelfNav($(id)));
 
-// Plays a listing from track `i` on: that track and the ones after it.
+// Plays a listing from track `i` on: that track and the ones after it — SoundCloud tracks by
+// id, YouTube videos by the id in their link.
 function playFrom(tracks, i, el) {
   const ids = tracks.slice(i, i + QUEUE).map(t => t.id);
   return run(el, 'Включаю…', { do: 'play', ids });
 }
-
-// ---- Главная ----
-function renderForYou() {
-  const el = $('homemsg');
-  const cards = [
-    card('', 'Волна', signedIn ? 'похожее на ваши лайки' : 'похожее на текущий трек', () => run(el, 'Подбираю волну…', { do: 'wave' }), GLYPH_WAVE),
-  ];
-  if (signedIn) cards.push(card('', 'Мои лайки', 'всё, что вы лайкнули', () => run(el, 'Включаю лайки…', { do: 'likes' }), GLYPH_LIKES));
-  cards.push(card('', 'Похожее', 'на то, что играет', () => run(el, 'Подбираю похожие…', { do: 'similar' }), GLYPH_SIMILAR));
-  cards.forEach(c => c.classList.add('big'));
-  $('foryou').replaceChildren(...cards);
+function videoOf(t) { const m = /^https:\/\/www\.youtube\.com\/watch\?v=([A-Za-z0-9_-]{11})$/.exec(t.url || ''); return m ? m[1] : null; }
+function playVideos(tracks, i, el) {
+  const videos = tracks.slice(i, i + QUEUE).map(videoOf).filter(Boolean);
+  return run(el, 'Включаю…', { do: 'ytplay', videos });
 }
 
+// A list in a card: the first rows, «Показать все», «Включить все», a count.
+function fillList(box, tracks, play, empty) {
+  const ul = box.querySelector('.list'), none = box.querySelector('.empty'), more = box.querySelector('.more');
+  const msg = box.querySelector('.msg'), all = box.querySelector('.playall'), count = box.querySelector('.cnt');
+  box.tracks = tracks;
+  none.hidden = tracks.length > 0; none.textContent = empty;
+  if (count && tracks.length) count.textContent = String(tracks.length);
+  if (all) { all.hidden = !tracks.length; all.onclick = () => play(tracks, 0, msg); }
+  const draw = () => {
+    const open = box.classList.contains('open');
+    const shown = open ? tracks : tracks.slice(0, SHOWN);
+    ul.replaceChildren(...shown.map((t, i) => trackItem(t, mmss(t.duration), () => play(tracks, i, msg))));
+    more.hidden = tracks.length <= SHOWN;
+    more.textContent = open ? 'Свернуть' : 'Показать все ' + tracks.length;
+    markPlaying();
+  };
+  more.onclick = () => { box.classList.toggle('open'); draw(); };
+  draw();
+}
+function listFailed(box, error) {
+  box.querySelector('.list').replaceChildren();
+  box.querySelector('.more').hidden = true;
+  const none = box.querySelector('.empty');
+  none.hidden = false; none.textContent = 'YouTube это не отдал: ' + error;
+  const all = box.querySelector('.playall'); if (all) all.hidden = true;
+}
+function listLoading(box) {
+  const none = box.querySelector('.empty');
+  none.hidden = false; none.textContent = 'Загружаю…';
+}
+
+// ---- the source: SoundCloud or YouTube ----
+function setSource(src) {
+  source = src === 'yt' ? 'yt' : 'sc';
+  store('source', source);
+  for (const b of $('srcswitch').children) { const on = b.dataset.src === source; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
+  $('src-sc').hidden = source !== 'sc';
+  $('src-yt').hidden = source !== 'yt';
+  $('query').placeholder = source === 'yt' ? 'Поиск на YouTube' : 'Поиск в SoundCloud или ссылка';
+  $('resultsbox').hidden = true;
+  renderRecent();
+  if (source === 'yt') loadYouTubeLists(false);
+}
+$('srcswitch').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setSource(b.dataset.src); });
+
+// ---- search, in the source shown ----
+function renderRecent() {
+  const queries = stored('recent-' + source, []);
+  $('recent').replaceChildren(...queries.map(q => {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = q;
+    b.onclick = () => { $('query').value = q; search(); };
+    return b;
+  }));
+}
+function remember(q) {
+  if (q.startsWith('https://')) return;
+  const key = 'recent-' + source;
+  store(key, [q, ...stored(key, []).filter(x => x !== q)].slice(0, RECENT));
+  renderRecent();
+}
+async function search() {
+  const q = $('query').value.trim();
+  if (!q) return;
+  const yt = source === 'yt';
+  resultSource = source;
+  $('resultsbox').hidden = false;
+  $('results').replaceChildren();
+  $('resultsall').hidden = true;
+  $('resultstitle').textContent = (yt ? 'YouTube: ' : 'SoundCloud: ') + q;
+  busy($('searchmsg'), q.startsWith('https://') ? 'Открываю ссылку…' : 'Ищу…');
+  remember(q);
+  const r = await list(yt ? { kind: 'ytfind', q } : { kind: 'find', q });
+  if (resultSource !== source) return;
+  if (r.error) { show($('searchmsg'), r.error, true); return; }
+  if (!r.length) { show($('searchmsg'), 'Ничего не нашлось', true); return; }
+  show($('searchmsg'), '');
+  resultTracks = r;
+  const play = yt ? playVideos : playFrom;
+  $('results').replaceChildren(...r.map((t, i) => trackItem(t, mmss(t.duration), () => play(r, i, $('searchmsg')))));
+  $('resultsall').hidden = false;
+  markPlaying();
+}
+$('searchform').addEventListener('submit', e => { e.preventDefault(); search(); });
+$('resultsall').addEventListener('click', () => (resultSource === 'yt' ? playVideos : playFrom)(resultTracks, 0, $('searchmsg')));
+$('resultsclose').addEventListener('click', () => { $('resultsbox').hidden = true; });
+
+// ---- SoundCloud ----
+function renderForYou() {
+  const el = $('homemsg');
+  const buttons = [
+    quick(GLYPH_WAVE, 'Волна', signedIn ? 'похожее на ваши лайки' : 'похожее на трек', () => run(el, 'Подбираю волну…', { do: 'wave' })),
+  ];
+  if (signedIn) buttons.push(quick(GLYPH_LIKES, 'Мои лайки', 'включить все', () => run(el, 'Включаю лайки…', { do: 'likes' })));
+  buttons.push(quick(GLYPH_SIMILAR, 'Похожее', 'на то, что играет', () => run(el, 'Подбираю похожие…', { do: 'similar' })));
+  $('foryou').replaceChildren(...buttons);
+}
 function renderGenres() {
   $('genres').replaceChildren(...GENRES.map(([label, word]) => {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = label;
@@ -381,30 +604,25 @@ function renderGenres() {
   }));
 }
 async function loadChart() {
-  $('chartempty').hidden = false; $('chartempty').textContent = 'Загружаю…';
+  const box = $('chartbox');
+  listLoading(box);
   $('chart').replaceChildren();
+  box.querySelector('.more').hidden = true;
   const want = genre;
   const r = await list({ kind: 'chart', trending: true, genre: want || null });
   if (want !== genre) return;
-  if (r.error) { $('chartempty').textContent = r.error; return; }
+  if (r.error) { const none = $('chartempty'); none.hidden = false; none.textContent = r.error; return; }
   chartTracks = r;
-  $('chartempty').hidden = r.length > 0; $('chartempty').textContent = 'Пусто';
-  $('chart').replaceChildren(...r.map((t, i) => {
-    const c = card(t.art, t.title, t.artist, () => playFrom(chartTracks, i, $('homemsg')));
-    c.dataset.id = t.id;
-    return c;
-  }));
-  markPlaying();
+  fillList(box, r, playFrom, 'Пусто');
 }
-$('charttitle').addEventListener('click', () => run($('homemsg'), 'Включаю…', { do: 'chart', trending: true, genre: genre || null }));
 
-// ---- Моя музыка ----
 async function loadMine() {
   $('mineout').hidden = signedIn !== false;
   $('minein').hidden = !signedIn;
+  $('likesbox').hidden = !signedIn;
   if (!signedIn) return;
   $('playlistsempty').hidden = false; $('playlistsempty').textContent = 'Загружаю…';
-  $('likesempty').hidden = false; $('likesempty').textContent = 'Загружаю…';
+  listLoading($('likesbox'));
   const [pl, likes] = await Promise.all([list({ kind: 'playlists' }), list({ kind: 'likes' })]);
   if (pl.error) $('playlistsempty').textContent = pl.error;
   else {
@@ -412,40 +630,248 @@ async function loadMine() {
     $('playlists').replaceChildren(...pl.map(p => card(p.art, p.title || '(без названия)', p.count + ' тр.' + (p.user ? ' · ' + p.user : ''),
       () => run($('minemsg'), 'Включаю «' + (p.title || 'плейлист') + '»…', { do: 'playlist', id: p.id }))));
   }
-  if (likes.error) $('likesempty').textContent = likes.error;
-  else {
-    likeTracks = likes;
-    $('likesempty').hidden = likes.length > 0; $('likesempty').textContent = 'Лайков пока нет';
-    $('likes').replaceChildren(...likes.map((t, i) => trackItem(t, mmss(t.duration), () => playFrom(likeTracks, i, $('minemsg')))));
-    markPlaying();
-  }
+  if (likes.error) { const none = $('likesempty'); none.hidden = false; none.textContent = likes.error; }
+  else { likeTracks = likes; fillList($('likesbox'), likes, playFrom, 'Лайков пока нет'); }
 }
-$('likesall').addEventListener('click', () => run($('minemsg'), 'Включаю лайки…', { do: 'likes' }));
 
-// ---- Колонка ----
+// ---- YouTube ----
+let yt = null;              // the last /api/youtube
+let ytLoaded = 0, ytLikes = [], ytLoginTimer = null;
+function renderYtForYou() {
+  const el = $('ytmsg');
+  const t = current();
+  const video = t && t.source === 'youtube' ? videoOf(t) : null;
+  const signed = !!(yt && yt.signed_in);
+  const sig = (video || '') + '|' + signed;
+  if ($('ytforyou').dataset.sig === sig) return;
+  $('ytforyou').dataset.sig = sig;
+  const buttons = [
+    quick(GLYPH_MIX, 'Микс по треку', video ? 'похожее на это видео' : 'включи видео с YouTube', async () => {
+      const v = current() && current().source === 'youtube' ? videoOf(current()) : null;
+      if (!v) { show(el, 'Сначала включи что-нибудь с YouTube — микс подберётся к нему', true); return; }
+      busy(el, 'Подбираю микс…');
+      const r = await list({ kind: 'ytmix', video: v });
+      if (r.error || !r.length) { show(el, r.error || 'YouTube не дал микс', true); return; }
+      playVideos(r, 0, el);
+    }),
+    quick(GLYPH_LIKES, 'Мои лайки', signed ? 'включить все' : 'после входа', async () => {
+      if (!signed) { show(el, 'Нужен вход в YouTube: «Колонка» → YouTube → «Войти»', true); return; }
+      const r = ytLikes.length ? ytLikes : await list({ kind: 'ytliked' });
+      if (r.error || !r.length) { show(el, r.error || 'Лайков пока нет', true); return; }
+      playVideos(r, 0, el);
+    }),
+    quick(GLYPH_STAR, 'Рекомендации', signed ? 'что советует YouTube' : 'после входа', async () => {
+      if (!signed) { show(el, 'Нужен вход в YouTube: «Колонка» → YouTube → «Войти»', true); return; }
+      busy(el, 'Беру рекомендации…');
+      const r = await list({ kind: 'ytrecs' });
+      if (r.error || !r.length) { show(el, r.error ? 'YouTube это не отдал: ' + r.error : 'Рекомендаций нет', true); return; }
+      playVideos(r, 0, el);
+    }),
+  ];
+  $('ytforyou').replaceChildren(...buttons);
+}
+// The account's lists, loaded when YouTube is first shown and again after five minutes.
+async function loadYouTubeLists(force) {
+  if (!force && Date.now() - ytLoaded < 5 * 60 * 1000) return;
+  ytLoaded = Date.now();
+  const status = await api('/api/youtube');
+  if (!status.error) yt = status;
+  renderYtForYou();
+  const signed = !!(yt && yt.signed_in);
+  $('ytout').hidden = signed; $('ytin').hidden = !signed;
+  if (!signed) return;
+  const boxes = { ytsubsbox: 'ytsubs', ytlikesbox: 'ytliked', ythistbox: 'ythistory' };
+  Object.keys(boxes).forEach(id => listLoading($(id)));
+  $('ytplempty').hidden = false; $('ytplempty').textContent = 'Загружаю…'; $('ytplaylists').replaceChildren();
+  const empty = { ytsubsbox: 'Новых видео в подписках нет', ytlikesbox: 'Лайков пока нет', ythistbox: 'История пуста' };
+  await Promise.all([
+    ...Object.entries(boxes).map(async ([id, kind]) => {
+      const r = await list({ kind });
+      if (r.error) listFailed($(id), r.error);
+      else { if (kind === 'ytliked') ytLikes = r; fillList($(id), r, playVideos, empty[id]); }
+    }),
+    (async () => {
+      const r = await list({ kind: 'ytplaylists' });
+      if (r.error) { $('ytplempty').textContent = 'YouTube это не отдал: ' + r.error; return; }
+      $('ytplempty').hidden = r.length > 0; $('ytplempty').textContent = 'Плейлистов нет';
+      $('ytplaylists').replaceChildren(...r.map(p => card(p.art, p.title, p.count,
+        () => run($('ytmsg'), 'Включаю «' + p.title + '»…', { do: 'ytopenpl', id: p.id }))));
+    })(),
+  ]);
+}
+
+// ---- a status line with a dot: ok (green), a problem (amber) or nothing yet ----
+function setState(el, text, ok) {
+  el.textContent = text;
+  el.className = 'state' + (ok === true ? ' ok' : ok === false ? ' bad' : '');
+}
+
+// ---- the YouTube sign-in on the speaker's page ----
+async function refreshYouTube() {
+  renderYouTube(await api('/api/youtube'));
+}
+function renderYouTube(r) {
+  if (r.error) {
+    setState($('c-yt'), r.error, false); $('ytlogin').hidden = true; $('ytcode').hidden = true;
+    return;
+  }
+  const was = yt && yt.signed_in;
+  yt = r;
+  if (was !== undefined && was !== r.signed_in) { ytLoaded = 0; ytLikes = []; if (source === 'yt') loadYouTubeLists(true); }
+  renderYtForYou();
+  const who = r.name ? ' · ' + r.name : '';
+  setState($('c-yt'), r.signed_in ? 'вход выполнен' + who : r.code ? 'жду код…' : 'без входа', r.signed_in ? true : null);
+  $('ytlogin').hidden = false;
+  $('ytlogin').textContent = r.signed_in ? 'Выйти' : r.code ? 'Новый код' : 'Войти';
+  const waiting = !r.signed_in && !!r.code;
+  $('ytcode').hidden = !waiting;
+  if (waiting) {
+    $('ytcodetext').textContent = r.code;
+    const url = /^https:\/\/(www\.)?google\.com\/[A-Za-z0-9/_-]*$/.test(r.url || '') ? r.url : 'https://www.google.com/device';
+    $('ytcodeurl').href = url; $('ytcodeurl').textContent = url.replace(/^https:\/\/(www\.)?/, '');
+    $('ytcodeleft').textContent = r.expires_in ? 'код действует ещё ' + Math.max(1, Math.round(r.expires_in / 60)) + ' мин' : '';
+  }
+  if (r.problem && !r.signed_in && !waiting) show($('ytloginmsg'), 'Вход не удался: ' + r.problem, true);
+  clearTimeout(ytLoginTimer);
+  if (waiting) ytLoginTimer = setTimeout(refreshYouTube, 4000);
+}
+$('ytlogin').addEventListener('click', async () => {
+  const out = yt && yt.signed_in;
+  busy($('ytloginmsg'), out ? 'Выхожу…' : 'Прошу код у Google…');
+  const r = await api('/api/youtube', { do: out ? 'logout' : 'login' });
+  show($('ytloginmsg'), r.error || '', !!r.error);
+  if (!r.error) renderYouTube(r);
+});
+
+// ---- the speaker's state ----
 function renderAbout(s) {
   const names = { playing: 'играет', paused: 'пауза', loading: 'загружает трек', idle: 'ничего не играет' };
   const rows = [
-    ['Плеер', names[s.state] || s.state],
-    ['Громкость', typeof s.volume === 'number' ? s.volume + ' %' : '—'],
-    ['Таймер сна', s.sleep ? 'через ' + s.sleep + ' мин' : 'выключен'],
-    ['SoundCloud', s.signed_in ? 'вход выполнен' : 'без входа (лайки и плейлисты недоступны)'],
-    ['В очереди', s.queue.length + ' тр.'],
+    ['Плеер', names[s.state] || s.state, true],
+    ['Громкость', typeof s.volume === 'number' ? s.volume + ' %' : '—', true],
+    ['Таймер сна', s.sleep ? 'через ' + s.sleep + ' мин' : 'выключен', true],
+    ['В очереди', s.queue.length + ' тр.', true],
   ];
   const sig = JSON.stringify(rows);
   if ($('about').dataset.sig === sig) return;
   $('about').dataset.sig = sig;
-  $('about').replaceChildren(...rows.map(([k, v]) => {
-    const d = document.createElement('div'); const b = document.createElement('b'); b.textContent = k + ': ';
-    d.append(b, v); return d;
+  $('about').replaceChildren(...rows.flatMap(([k, v, plain]) => {
+    const dt = document.createElement('dt'); dt.textContent = k;
+    const dd = document.createElement('dd'); dd.textContent = v; if (plain) dd.className = 'plain';
+    return [dt, dd];
   }));
 }
 
-// ---- tabs ----
-document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => {
-  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
-  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.id === 'tab-' + b.dataset.tab));
-}));
+// ---- Gemini: the conversation and «узнай» ----
+let gemini = null;          // the last /api/settings
+let form = null;            // what the form holds, not yet saved
+let formDirty = false;
+async function loadSettings() {
+  if (formDirty && view === 'gemini') return;
+  const r = await api('/api/settings');
+  if (r.error) { show($('gload'), r.error, true); return; }
+  show($('gload'), '');
+  applySettings(r);
+}
+function applySettings(r) {
+  gemini = r;
+  form = JSON.parse(JSON.stringify({ talk: r.talk, ask: r.ask }));
+  formDirty = false;
+  $('gform').hidden = false;
+  renderSettings();
+  const k = r.keys;
+  const keys = k.count ? 'ключей: ' + k.count + (k.paused ? ' (на паузе: ' + k.paused + ')' : '') : 'ключей нет';
+  setState($('c-keys'), k.count ? keys : 'ключей нет: добавь в Telegram', k.count ? (k.paused < k.count ? true : false) : false);
+  $('gsub').textContent = 'Разговор и «Алиса, узнай» · ' + keys;
+  $('navagent').textContent = r.talk.name + ' и «узнай»';
+}
+function option(value, label, selected) {
+  const o = document.createElement('option'); o.value = value; o.textContent = label; o.selected = selected; return o;
+}
+function segButtons(el, items, current, onpick) {
+  el.replaceChildren(...items.map(([value, label]) => {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = label;
+    b.classList.toggle('on', value === current);
+    b.setAttribute('aria-pressed', String(value === current));
+    b.onclick = () => { onpick(value); dirty(); renderSettings(); };
+    return b;
+  }));
+}
+function minutesLabel(m) { return m === 0 ? 'без лимита' : m < 60 ? m + ' мин' : m / 60 + ' ч'; }
+function renderSettings() {
+  if (!gemini || !form) return;
+  const c = gemini.choices, t = form.talk, a = form.ask;
+  const name = t.name;
+  $('talkon').setAttribute('aria-checked', String(!!t.on));
+  $('askon').setAttribute('aria-checked', String(!!a.on));
+  $('acopy').setAttribute('aria-checked', String(!!a.copy));
+  if (document.activeElement !== $('tname')) $('tname').value = name;
+  for (const b of $('tshe').children) { const on = (b.dataset.she === '1') === !!t.she; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
+  $('tvoice').replaceChildren(...c.voices.map(v => option(v.id, v.name + ' — ' + v.note, v.id === t.voice)));
+  $('avoice').replaceChildren(option(c.alice, 'Алиса — её обычный голос', a.voice === c.alice),
+    ...c.voices.map(v => option(v.id, v.name + ' — ' + v.note, v.id === a.voice)));
+  $('tchar').replaceChildren(...c.characters.map(ch => {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'rc'; b.setAttribute('role', 'radio');
+    b.setAttribute('aria-checked', String(ch.id === t.character));
+    const tb = document.createElement('b'); tb.textContent = t.she ? ch.she : ch.he;
+    const sm = document.createElement('small'); sm.textContent = ch.note;
+    b.append(tb, sm);
+    b.onclick = () => { t.character = ch.id; dirty(); renderSettings(); };
+    return b;
+  }));
+  segButtons($('tage'), [[0, 'выкл'], ...c.ages.map(n => [n, String(n)])], t.child_age, v => { t.child_age = v; });
+  segButtons($('tmin'), c.minutes.map(m => [m, minutesLabel(m)]), t.minutes, v => { t.minutes = v; });
+  if (document.activeElement !== $('trules')) $('trules').value = t.rules || '';
+  $('trules').maxLength = c.max_rules;
+  $('tcount').textContent = ($('trules').value.length) + ' / ' + c.max_rules;
+  const saved = gemini.talk;
+  $('talktitle').textContent = 'Разговор с ' + saved.with;
+  $('talkhint').textContent = '«Алиса, позови ' + saved.called + '» — и дальше можно говорить без «Алиса»: после каждого ответа колонка слушает сама.';
+  $('tprompt').textContent = 'Что знает ' + saved.name;
+  $('tprompttext').textContent = saved.prompt;
+  $('greset').hidden = !formDirty;
+  $('gsave').disabled = !formDirty;
+}
+function dirty() { formDirty = true; show($('gmsg'), ''); $('greset').hidden = false; $('gsave').disabled = false; }
+function toggleSwitch(id, get, set) {
+  $(id).addEventListener('click', () => { set(!get()); dirty(); renderSettings(); });
+}
+toggleSwitch('talkon', () => form.talk.on, v => { form.talk.on = v; });
+toggleSwitch('askon', () => form.ask.on, v => { form.ask.on = v; });
+toggleSwitch('acopy', () => form.ask.copy, v => { form.ask.copy = v; });
+$('tshe').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; form.talk.she = b.dataset.she === '1'; dirty(); renderSettings(); });
+$('tname').addEventListener('input', () => { form.talk.name = $('tname').value.trim(); dirty(); });
+$('tvoice').addEventListener('change', () => { form.talk.voice = $('tvoice').value; dirty(); });
+$('avoice').addEventListener('change', () => { form.ask.voice = $('avoice').value; dirty(); });
+$('trules').addEventListener('input', () => { form.talk.rules = $('trules').value; $('tcount').textContent = $('trules').value.length + ' / ' + gemini.choices.max_rules; dirty(); });
+$('tprompt').addEventListener('click', () => {
+  const open = $('tprompttext').hidden;
+  $('tprompttext').hidden = !open; $('tprompt').setAttribute('aria-expanded', String(open));
+});
+$('greset').addEventListener('click', () => { if (gemini) applySettings(gemini); show($('gmsg'), ''); });
+$('gform').addEventListener('submit', async e => {
+  e.preventDefault();
+  if (!form) return;
+  if (!/^\p{L}{2,20}$/u.test(form.talk.name)) { show($('gmsg'), 'Имя — одно слово из букв, от 2 до 20', true); $('tname').focus(); return; }
+  busy($('gmsg'), 'Сохраняю…');
+  const t = form.talk, a = form.ask;
+  const r = await api('/api/settings', {
+    talk: { on: !!t.on, name: t.name, she: !!t.she, voice: t.voice, character: t.character, child_age: t.child_age, minutes: t.minutes, rules: t.rules || '' },
+    ask: { on: !!a.on, voice: a.voice, copy: !!a.copy },
+  });
+  if (r.error) { show($('gmsg'), r.error, true); return; }
+  applySettings(r);
+  show($('gmsg'), 'Сохранено. Колонка узнает новое за 20 секунд.');
+});
+async function voiceTest(agent, el) {
+  if (formDirty) { show(el, 'Сначала сохрани изменения', true); return; }
+  busy(el, 'Говорю на колонке…');
+  const r = await api('/api/voicetest', { agent });
+  show(el, r.error || 'Сказано', !!r.error);
+}
+$('ttest').addEventListener('click', () => voiceTest(true, $('ttestmsg')));
+$('atest').addEventListener('click', () => voiceTest(false, $('atestmsg')));
+window.addEventListener('beforeunload', e => { if (formDirty) { e.preventDefault(); e.returnValue = ''; } });
 
 // ---- start ----
 let started = false;
@@ -456,8 +882,11 @@ function start() {
     started = true;
     renderGenres();
     renderForYou();
+    renderYtForYou();
     loadChart();
+    setSource(stored('source', 'sc'));
   }
+  go(location.hash.slice(1));
   refresh();
   startPolling();
 }

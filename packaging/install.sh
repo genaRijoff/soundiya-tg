@@ -87,7 +87,7 @@ case "$action" in
             echo 'soundiya-tg удалён вместе с настройками'
         else
             rm -f "$DIR/soundiya-tg" "$DIR/run.sh" "$DIR/start.sh" "$DIR/stop.sh" "$DIR/install.sh" "$DIR/S99soundiya-tg"
-            echo "soundiya-tg удалён; настройки остались в $CONFIG (--purge удалит их)"
+            echo "soundiya-tg удалён; настройки и ключи Gemini остались в $DIR (--purge удалит их)"
         fi
         exit 0
         ;;

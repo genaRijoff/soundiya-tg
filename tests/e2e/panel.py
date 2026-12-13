@@ -37,7 +37,9 @@ def track(i, art=True):
             "art": ART % i if art else "", "url": "https://soundcloud.com/x/t%d" % i}
 LIKES = [track(i) for i in range(30)]
 player = {"state": "playing", "index": 2, "position": 61, "repeat": False, "sleep": None, "signed_in": True, "volume": 50,
-          "voice": False, "queue": [track(0), dict(track(1), art="https://evil.example/x.jpg"), track(2)]}
+          "voice": False, "queue": [track(0), dict(track(1), art="https://evil.example/x.jpg"), track(2),
+                                    {"id": 4503599627370600, "artist": "Glasshouse", "title": "Copper Line", "duration": 225,
+                                     "art": "https://i.ytimg.com/vi/abc/hqdefault.jpg", "url": "https://www.youtube.com/watch?v=abc"}]}
 received, lock = [], threading.Lock()
 
 def reply_for(cmd, arg):
@@ -54,7 +56,24 @@ def reply_for(cmd, arg):
     if cmd == "PAUSE": player["state"] = "paused"; return "sent"
     if cmd == "RESUME": player["state"] = "playing"; return "sent"
     if cmd == "VOLUME": player["volume"] = int(arg); return "volume %s%%" % arg
+    if cmd == "YTFIND": return json.dumps([YT("a%010d" % i, "Clip %d" % i) for i in range(5)])
+    if cmd == "YTLIKED": return json.dumps([YT("l%010d" % i, "Liked %d" % i) for i in range(3)])
+    if cmd == "YTSUBS": return json.dumps([YT("s%010d" % i, "New from a channel %d" % i) for i in range(8)])
+    if cmd == "YTRECS": return json.dumps([YT("r%010d" % i, "Recommended %d" % i) for i in range(12)])
+    if cmd == "YTHISTORY": return json.dumps([YT("h%010d" % i, "Watched %d" % i) for i in range(6)])
+    if cmd == "YTMIX": return json.dumps([YT("m%010d" % i, "Mix song %d" % i) for i in range(20)])
+    if cmd == "YTPLAYLISTS": return json.dumps([{"id": "PLcar%d" % i, "title": t, "count": "%d видео" % (10 + i), "art": "https://i.ytimg.com/vi/p%d/hq.jpg" % i}
+                                                for i, t in enumerate(["Для машины", "Рок", "Смотреть позже"])] + [{"id": "bad id", "title": "x"}])
+    if cmd == "YTPLAYLIST": return json.dumps([YT("p%010d" % i, "Playlist song %d" % i) for i in range(4)])
+    if cmd == "YTAUTH": return json.dumps(yt_state)
+    if cmd == "YTLOGIN":
+        yt_state.update(code="ABCD-EFGH", url="https://www.google.com/device", expires_in=1800); return json.dumps(yt_state)
+    if cmd == "YTLOGOUT": yt_state.update(signed_in=False, code="", name=""); return "ytlogout"
     return "sent"
+def YT(video, title):
+    return {"id": 4503599627370000 + int(video[1:]), "artist": "Coastline", "title": title, "duration": 200,
+            "art": "https://i.ytimg.com/vi/%s/hqdefault.jpg" % video, "url": "https://www.youtube.com/watch?v=" + video}
+yt_state = {"signed_in": True, "name": "", "code": "", "url": "", "expires_in": 0, "error": ""}
 
 def soundiya():
     if os.path.exists(SOCK): os.remove(SOCK)
@@ -159,6 +178,11 @@ try:
     s, h, body = req("GET", "/")
     check(s == 200 and "soundiya" in body and "default-src 'none'" in h.get("content-security-policy", ""), "the page, with a strict CSP")
     check(req("GET", "/app.js")[0] == 200 and req("GET", "/app.css")[0] == 200, "script and styles")
+    csp = h.get("content-security-policy", "")
+    check("font-src 'self'" in csp and "https://i.ytimg.com" in csp and "https://*.sndcdn.com" in csp, "the CSP lets in the own font and covers from SoundCloud and YouTube only")
+    fs, fh, _ = req("GET", "/manrope-cyrillic.woff2")
+    check(fs == 200 and fh.get("content-type") == "font/woff2" and req("GET", "/manrope-latin.woff2")[0] == 200, "the font is served by the bot itself")
+    check(req("GET", "/api/station")[0] == 401, "no session: the speaker's numbers are refused")
     check(req("GET", "/api/state")[0] == 401, "no session: the state is refused")
     check(req("POST", "/api/cmd", {"do": "next"})[0] == 401, "no session: commands are refused")
     check(req("GET", "/api/me")[2] == '{"signed_in":false}', "/api/me says signed out")
@@ -188,6 +212,12 @@ try:
     # Signed in.
     s, _, body = req("GET", "/api/state", None, A); state = json.loads(body)
     check(s == 200 and state["queue"][0]["art"] == ART % 0 and state["queue"][1]["art"] == "", "state: covers only from sndcdn.com")
+    yt = state["queue"][3]
+    check((yt["source"], yt["art"], yt["url"]) == ("youtube", "https://i.ytimg.com/vi/abc/hqdefault.jpg", "https://www.youtube.com/watch?v=abc")
+          and state["queue"][0]["source"] == "soundcloud", "a YouTube track comes with its cover, link and source, like a SoundCloud one")
+    s, _, body = req("GET", "/api/station", None, A); numbers = json.loads(body) if s == 200 else {}
+    check(s == 200 and numbers.get("bot") and isinstance(numbers.get("mem_total"), int) and numbers["mem_used"] <= numbers["mem_total"]
+          and isinstance(numbers.get("uptime"), int) and "cpu" in numbers and "wifi" in numbers, f"the speaker's numbers for the tiles ({numbers})")
     s, _, body = req("POST", "/api/list", {"kind": "likes"}, A)
     check(s == 200 and len(json.loads(body)) == 30, "likes are listed")
     s, _, body = req("POST", "/api/list", {"kind": "playlists"}, A)
@@ -207,11 +237,65 @@ try:
     s, _, body = req("POST", "/api/cmd", {"do": "rm", "path": "/"}, A)
     check(s == 400, "an unknown command is refused")
     s, _, body = req("POST", "/api/cmd", {"do": "wave"}, A)
+    # YouTube: lists, playing by id, the sign-in.
+    s, _, body = req("POST", "/api/list", {"kind": "ytfind", "q": "кино"}, A); found = json.loads(body) if s == 200 else []
+    check(len(found) == 5 and found[0]["source"] == "youtube" and found[0]["art"].startswith("https://i.ytimg.com/"), "a YouTube search is listed, covers and all")
+    s, _, body = req("POST", "/api/list", {"kind": "ytliked"}, A)
+    check(s == 200 and len(json.loads(body)) == 3, "the liked YouTube videos are listed")
+    s, _, body = req("POST", "/api/cmd", {"do": "ytplay", "videos": ["a0000000001", "a0000000002"]}, A)
+    check(s == 200 and "ok" in json.loads(body), "YouTube videos play by id")
+    s, _, body = req("POST", "/api/cmd", {"do": "ytplay", "videos": ["a0000000001", "x\nNEXT"]}, A)
+    check(s == 200 and "error" in json.loads(body), "a bad video id is refused, not passed on")
+    for kind, n in [("ytsubs", 8), ("ytrecs", 12), ("ythistory", 6)]:
+        s, _, body = req("POST", "/api/list", {"kind": kind}, A)
+        check(s == 200 and len(json.loads(body)) == n, f"YouTube {kind} is listed")
+    s, _, body = req("POST", "/api/list", {"kind": "ytmix", "video": "a0000000001"}, A)
+    check(s == 200 and len(json.loads(body)) == 20, "a video's mix is listed")
+    check("error" in json.loads(req("POST", "/api/list", {"kind": "ytmix", "video": "bad"}, A)[2]), "a mix of a bad id is refused")
+    s, _, body = req("POST", "/api/list", {"kind": "ytplaylists"}, A); pls = json.loads(body) if s == 200 else []
+    check([p["id"] for p in pls] == ["PLcar0", "PLcar1", "PLcar2"] and pls[0]["count"] == "10 видео", "the account's playlists, bad ids left out")
+    s, _, body = req("POST", "/api/cmd", {"do": "ytopenpl", "id": "PLcar0"}, A)
+    check(s == 200 and "ok" in json.loads(body), "a YouTube playlist plays")
+    check("error" in json.loads(req("POST", "/api/cmd", {"do": "ytopenpl", "id": "PL x\nNEXT"}, A)[2]), "a bad playlist id is refused")
+    many = ["a%010d" % i for i in range(40)]
+    req("POST", "/api/cmd", {"do": "ytplay", "videos": many}, A)
+    s, _, body = req("GET", "/api/youtube", None, A)
+    check(s == 200 and json.loads(body).get("signed_in") is True and "problem" in json.loads(body), "the YouTube sign-in is shown")
+    s, _, body = req("POST", "/api/youtube", {"do": "login"}, A)
+    check(s == 200 and json.loads(body).get("code") == "ABCD-EFGH", "«Войти» gives the code to enter")
+    s, _, body = req("POST", "/api/youtube", {"do": "logout"}, A)
+    check(s == 200 and json.loads(body).get("signed_in") is False, "«Выйти» signs out")
+    check(req("POST", "/api/youtube", {"do": "rm"}, A)[0] == 400, "other YouTube actions are refused")
+    # Gemini settings: the same checks as the menus; a change is taken whole or not at all.
+    s, _, body = req("GET", "/api/settings", None, A); g = json.loads(body) if s == 200 else {}
+    check(s == 200 and g["talk"]["name"] == "Витя" and len(g["choices"]["characters"]) == 5 and g["keys"]["count"] == 0
+          and "AIza" not in body, "the Gemini settings, their choices and the keys' count (never the keys)")
+    s, _, body = req("POST", "/api/settings", {"talk": {"on": True, "name": "вика", "she": True, "character": "calm", "child_age": 5,
+                                                         "minutes": 60, "rules": "Ребёнок любит поезда."}, "ask": {"voice": "alice"}}, A)
+    g = json.loads(body) if s == 200 else {}
+    check(s == 200 and g.get("talk", {}).get("name") == "Вика" and "в женском роде" in g["talk"]["prompt"] and "Ты спокойная" in g["talk"]["prompt"],
+          "a change is saved and the agent is told so at once")
+    saved = json.load(open(os.path.join(WORK, "access.json"))).get("ask", {})
+    check((saved.get("name"), saved.get("she"), saved.get("talk"), saved.get("talk_minutes"), saved.get("voice")) == ("Вика", True, True, 60, "alice"),
+          f"and kept in access.json ({saved})")
+    s, _, body = req("POST", "/api/settings", {"talk": {"on": False, "minutes": 7}}, A)
+    saved = json.load(open(os.path.join(WORK, "access.json"))).get("ask", {})
+    check(s == 200 and "error" in json.loads(body) and saved.get("talk") is True, "one bad field leaves everything as it was")
+    check(req("POST", "/api/settings", {"talk": {"admin": True}}, A)[0] == 400, "unknown settings are refused")
+    check(req("POST", "/api/settings", {"talk": {"on": False}}, {**A, "Origin": "http://evil.example"})[0] == 403, "settings from another site are refused")
+    s, _, body = req("POST", "/api/voicetest", {"agent": False}, A)
+    check(s == 200 and json.loads(body).get("ok"), "«Проверить голос» with Alice's voice: she says it")
     with lock: got = list(received)
     print("   soundiya got:", got)
     check("FIND bonobo NEXT" in got, "a search stays one line")
-    for want in ["PLAYIDS 1005,1006,1007", "SEEK 29", "PAUSE", "VOLUME 40", "OPENPL 501", "SLEEP 30", "JUMP 3"]:
+    for want in ["PLAYIDS 1005,1006,1007", "SEEK 29", "PAUSE", "VOLUME 40", "OPENPL 501", "SLEEP 30", "JUMP 3",
+                 "YTFIND кино", "YTLIKED", "YTPLAYIDS a0000000001,a0000000002", "YTLOGIN", "YTLOGOUT",
+                 "YTSUBS", "YTRECS", "YTHISTORY", "YTMIX a0000000001", "YTPLAYLISTS", "YTOPENPL PLcar0"]:
         check(want in got, "→ " + want)
+    check(not any("NEXT" in l and l.startswith("YT") for l in got), "nothing smuggled into a YouTube command")
+    long = [l for l in got if l.startswith("YTPLAYIDS a0000000000")]
+    check(long and len(long[0]) <= 300 and long[0].count(",") == 23, f"a long list is cut to what fits one line ({len(long[0]) if long else 0})")
+    check(any(l.startswith("SAY Привет") for l in got), "→ SAY for Alice's voice test")
     wave = [l for l in got if l.startswith("PLAYIDS ") and l != "PLAYIDS 1005,1006,1007"]
     ids = [int(x) for x in wave[0].split(" ", 1)[1].split(",")] if wave else []
     liked = {t["id"] for t in LIKES}

@@ -4,6 +4,8 @@
 //! owner sees there. It talks to soundiya through the bot, like the chat does.
 pub mod auth;
 pub mod http;
+pub mod settings;
+pub mod station;
 
 use crate::{bot::Bot, soundiya::Entry};
 use auth::Login;
@@ -25,6 +27,9 @@ const PAGE: &str = include_str!("page/index.html");
 const STYLE: &str = include_str!("page/app.css");
 const SCRIPT: &str = include_str!("page/app.js");
 const MANIFEST: &str = include_str!("page/manifest.webmanifest");
+/// Manrope (SIL Open Font License 1.1, `page/fonts/OFL.txt`), as the Jarvis panel has it.
+const FONT_CYRILLIC: &[u8] = include_bytes!("page/fonts/manrope-cyrillic.woff2");
+const FONT_LATIN: &[u8] = include_bytes!("page/fonts/manrope-latin.woff2");
 
 /// Browsers served at once; more wait for a free slot.
 const CONNECTIONS: usize = 16;
@@ -45,6 +50,8 @@ pub struct Panel {
     cache: Mutex<HashMap<String, (Instant, String)>>,
     /// At most two listings at a time reach soundiya.
     listings: Semaphore,
+    /// The speaker's numbers for the tiles.
+    station: station::Sampler,
     port: u16,
 }
 
@@ -54,6 +61,7 @@ impl Panel {
             auth: Mutex::new(auth),
             cache: Mutex::default(),
             listings: Semaphore::new(2),
+            station: station::Sampler::default(),
             port,
         }
     }
@@ -231,6 +239,10 @@ async fn route(bot: &Bot, request: &http::Request, body: &[u8], peer: IpAddr) ->
             MANIFEST.as_bytes(),
             "",
         ),
+        ("GET", "/manrope-cyrillic.woff2") => {
+            http::response("200 OK", "font/woff2", FONT_CYRILLIC, "")
+        }
+        ("GET", "/manrope-latin.woff2") => http::response("200 OK", "font/woff2", FONT_LATIN, ""),
         ("GET", "/api/me") => json(
             "200 OK",
             &serde_json::json!({ "signed_in": signed_in }).to_string(),
@@ -245,6 +257,30 @@ async fn route(bot: &Bot, request: &http::Request, body: &[u8], peer: IpAddr) ->
         (_, path) if path.starts_with("/api/") && !signed_in => {
             error("401 Unauthorized", "нужен PIN")
         }
+        ("GET", "/api/settings") => json("200 OK", &gemini_view(bot)),
+        ("POST", "/api/settings") => match serde_json::from_slice::<settings::Change>(body) {
+            Ok(change) => match bot.change_gemini_settings(&change).await {
+                Ok(()) => json("200 OK", &gemini_view(bot)),
+                Err(e) => error("200 OK", &e),
+            },
+            Err(_) => error("400 Bad Request", "непонятные настройки"),
+        },
+        ("POST", "/api/voicetest") => match serde_json::from_slice::<VoiceTest>(body) {
+            Ok(test) => match bot.voice_test(test.agent).await {
+                Ok(()) => json("200 OK", r#"{"ok":"сказано"}"#),
+                Err(e) => error("200 OK", &e),
+            },
+            Err(_) => error("400 Bad Request", "непонятная проверка"),
+        },
+        ("GET", "/api/youtube") => youtube_state(bot).await,
+        ("POST", "/api/youtube") => match serde_json::from_slice::<YouTubeAction>(body) {
+            Ok(action) => youtube_action(bot, action).await,
+            Err(_) => error("400 Bad Request", "непонятная команда"),
+        },
+        ("GET", "/api/station") => json(
+            "200 OK",
+            &serde_json::to_string(&panel.station.read().await).unwrap_or_default(),
+        ),
         ("GET", "/api/state") => match bot.player().await {
             Ok(state) => json("200 OK", &page_state(&state)),
             Err(e) => error("503 Service Unavailable", &e),
@@ -324,7 +360,7 @@ fn locked(left: Duration) -> Vec<u8> {
     )
 }
 
-/// One track as the page gets it: cover and page links only to SoundCloud.
+/// One track as the page gets it: covers and page links only to SoundCloud and YouTube.
 #[derive(Serialize, Deserialize)]
 struct Track {
     id: u64,
@@ -335,20 +371,34 @@ struct Track {
     art: String,
     #[serde(default)]
     url: String,
+    /// `soundcloud` or `youtube`, by the page link: the player shows where a track is from.
+    #[serde(default, skip_deserializing)]
+    source: &'static str,
 }
 
+fn plain_url(url: &str) -> bool {
+    !url.contains(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == '\\')
+}
 fn safe_art(url: &str) -> String {
     let ok = url
         .strip_prefix("https://")
         .and_then(|rest| rest.split('/').next())
-        .is_some_and(|host| host.ends_with(".sndcdn.com"))
-        && !url.contains(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == '\\');
+        .is_some_and(|host| host.ends_with(".sndcdn.com") || host == "i.ytimg.com")
+        && plain_url(url);
     if ok { url.to_owned() } else { String::new() }
 }
 fn safe_page(url: &str) -> String {
-    let ok = url.starts_with("https://soundcloud.com/")
-        && !url.contains(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == '\\');
+    let ok = (url.starts_with("https://soundcloud.com/")
+        || url.starts_with("https://www.youtube.com/watch?v="))
+        && plain_url(url);
     if ok { url.to_owned() } else { String::new() }
+}
+fn source(page: &str) -> &'static str {
+    if page.starts_with("https://www.youtube.com/") {
+        "youtube"
+    } else {
+        "soundcloud"
+    }
 }
 
 /// Some uploaders' titles arrive HTML-escaped ("Onyx &amp; Dope D.O.D."): shown as typed.
@@ -367,6 +417,7 @@ impl Track {
             artist: unescape(&self.artist),
             title: unescape(&self.title),
             art: safe_art(&self.art),
+            source: source(&self.url),
             url: safe_page(&self.url),
             ..self
         }
@@ -379,6 +430,7 @@ impl Track {
             duration: e.duration,
             art: e.art.clone(),
             url: e.url.clone(),
+            source: "",
         }
         .cleaned()
     }
@@ -398,6 +450,87 @@ fn page_state(state: &crate::soundiya::State) -> String {
         "queue": queue,
     })
     .to_string()
+}
+
+fn gemini_view(bot: &Bot) -> String {
+    settings::view(&bot.gemini_settings(), &bot.gemini_keys()).to_string()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VoiceTest {
+    agent: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "do", rename_all = "lowercase")]
+enum YouTubeAction {
+    Login,
+    Logout,
+}
+
+/// The sign-in to YouTube (a code to enter at google.com/device) and the sign-out; the liked
+/// videos listed before are someone else's after either.
+async fn youtube_action(bot: &Bot, action: YouTubeAction) -> Vec<u8> {
+    let command = match action {
+        YouTubeAction::Login => "YTLOGIN",
+        YouTubeAction::Logout => "YTLOGOUT",
+    };
+    bot.panel()
+        .cache
+        .lock()
+        .unwrap()
+        .retain(|key, _| !key.starts_with("YT"));
+    if let Err(e) = bot.soundiya(command, "").await {
+        return error("200 OK", &youtube_problem(&e));
+    }
+    youtube_state(bot).await
+}
+
+/// The sign-in as the page gets it; why the last sign-in failed is `problem`, as `error` means
+/// that the request itself failed.
+async fn youtube_state(bot: &Bot) -> Vec<u8> {
+    match bot.youtube_status().await {
+        Ok(s) => json(
+            "200 OK",
+            &serde_json::json!({
+                "signed_in": s.signed_in,
+                "name": s.name,
+                "code": s.code,
+                "url": s.url,
+                "expires_in": s.expires_in,
+                "problem": s.error,
+            })
+            .to_string(),
+        ),
+        Err(e) => error("200 OK", &e),
+    }
+}
+
+fn youtube_problem(error: &str) -> String {
+    if error == "unknown command" {
+        "эта версия soundiya не знает YouTube — обнови её в /updates".to_owned()
+    } else if error.starts_with("not signed in to YouTube") {
+        "нужен вход в YouTube: «Подключения» → YouTube → «Войти»".to_owned()
+    } else {
+        error.to_owned()
+    }
+}
+
+/// A YouTube playlist id (`PL…`, `LL`, `WL`, …): 2–64 of `[A-Za-z0-9_-]`.
+fn playlist_id(id: &str) -> bool {
+    (2..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// A YouTube video id: 11 characters of `[A-Za-z0-9_-]`.
+fn video_id(id: &str) -> bool {
+    id.len() == 11
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// What the page asks the speaker to do.
@@ -442,6 +575,14 @@ enum Cmd {
     Search {
         q: String,
     },
+    /// These YouTube videos, in this order.
+    Ytplay {
+        videos: Vec<String>,
+    },
+    /// A YouTube playlist, all of it.
+    Ytopenpl {
+        id: String,
+    },
 }
 
 async fn command(bot: &Bot, cmd: Cmd) -> Result<String, String> {
@@ -485,6 +626,14 @@ async fn command(bot: &Bot, cmd: Cmd) -> Result<String, String> {
         Cmd::Play { .. } => return Err("нечего включать".into()),
         Cmd::Search { q } if !q.trim().is_empty() => ("PLAY", q),
         Cmd::Search { .. } => return Err("пустой запрос".into()),
+        Cmd::Ytplay { videos } if !videos.is_empty() && videos.iter().all(|v| video_id(v)) => {
+            // As many as fit the one-line protocol, like `ids_argument`.
+            let fit = videos.len().min(QUEUE).min(290 / 12);
+            ("YTPLAYIDS", videos[..fit].join(","))
+        }
+        Cmd::Ytplay { .. } => return Err("нечего включать".into()),
+        Cmd::Ytopenpl { id } if playlist_id(&id) => ("YTOPENPL", id),
+        Cmd::Ytopenpl { .. } => return Err("нет такого плейлиста".into()),
     };
     bot.soundiya(name, &argument)
         .await
@@ -533,6 +682,20 @@ enum List {
     Similar {
         id: u64,
     },
+    Ytfind {
+        q: String,
+    },
+    Ytliked,
+    Ytsubs,
+    Ytrecs,
+    Ythistory,
+    Ytmix {
+        video: String,
+    },
+    Ytplaylists,
+    Ytplaylist {
+        id: String,
+    },
 }
 
 async fn listing(bot: &Bot, list: List) -> Result<String, String> {
@@ -551,6 +714,16 @@ async fn listing(bot: &Bot, list: List) -> Result<String, String> {
         List::Find { q } if !q.trim().is_empty() => ("FIND", q, false),
         List::Find { .. } => return Err("пустой запрос".into()),
         List::Similar { id } => ("SIMILAR", id.to_string(), true),
+        List::Ytfind { q } if !q.trim().is_empty() => ("YTFIND", q, false),
+        List::Ytfind { .. } => return Err("пустой запрос".into()),
+        List::Ytliked => ("YTLIKED", String::new(), true),
+        List::Ytsubs => ("YTSUBS", String::new(), true),
+        List::Ytrecs => ("YTRECS", String::new(), true),
+        List::Ythistory => ("YTHISTORY", String::new(), false),
+        List::Ytmix { video } if video_id(&video) => ("YTMIX", video, true),
+        List::Ytplaylists => ("YTPLAYLISTS", String::new(), true),
+        List::Ytplaylist { id } if playlist_id(&id) => ("YTPLAYLIST", id, true),
+        List::Ytmix { .. } | List::Ytplaylist { .. } => return Err("нет такого списка".into()),
     };
     let key = format!("{name} {argument}");
     if cached
@@ -560,10 +733,10 @@ async fn listing(bot: &Bot, list: List) -> Result<String, String> {
         return Ok(text.clone());
     }
     let text = raw_listing(bot, name, &argument).await?;
-    let clean = if name == "PLAYLISTS" {
-        clean_playlists(&text)?
-    } else {
-        clean_tracks(&text)?
+    let clean = match name {
+        "PLAYLISTS" => clean_playlists(&text)?,
+        "YTPLAYLISTS" => clean_youtube_playlists(&text)?,
+        _ => clean_tracks(&text)?,
     };
     if cached {
         let mut cache = bot.panel().cache.lock().unwrap();
@@ -583,6 +756,7 @@ async fn raw_listing(bot: &Bot, name: &str, argument: &str) -> Result<String, St
     bot.soundiya_slow(name, argument, LISTING_WITHIN)
         .await
         .map_err(|e| match e.as_str() {
+            e if name.starts_with("YT") => youtube_problem(e),
             e if e.starts_with("not signed in") => {
                 "нужен вход в SoundCloud: soundiya login".to_owned()
             }
@@ -606,6 +780,33 @@ struct Playlist {
     art: String,
     #[serde(default)]
     user: String,
+}
+
+/// A playlist of the YouTube account, as the page gets it.
+#[derive(Serialize, Deserialize)]
+struct YouTubePlaylist {
+    id: String,
+    title: String,
+    #[serde(default)]
+    count: String,
+    #[serde(default)]
+    art: String,
+}
+
+fn clean_youtube_playlists(text: &str) -> Result<String, String> {
+    let lists: Vec<YouTubePlaylist> =
+        serde_json::from_str(text).map_err(|_| "непонятный ответ soundiya".to_owned())?;
+    let lists: Vec<YouTubePlaylist> = lists
+        .into_iter()
+        .filter(|p| playlist_id(&p.id))
+        .map(|p| YouTubePlaylist {
+            title: unescape(&p.title),
+            count: unescape(&p.count),
+            art: safe_art(&p.art),
+            ..p
+        })
+        .collect();
+    serde_json::to_string(&lists).map_err(|e| e.to_string())
 }
 
 fn clean_playlists(text: &str) -> Result<String, String> {
@@ -697,15 +898,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn covers_and_pages_only_from_soundcloud() {
+    fn covers_and_pages_only_from_soundcloud_and_youtube() {
         assert_eq!(
             safe_art("https://i1.sndcdn.com/artworks-1-large.jpg"),
             "https://i1.sndcdn.com/artworks-1-large.jpg"
         );
+        let thumbnail = "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg";
+        assert_eq!(safe_art(thumbnail), thumbnail);
+        let video = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+        assert_eq!(safe_page(video), video);
+        assert_eq!(source(video), "youtube");
+        assert_eq!(source("https://soundcloud.com/a/b"), "soundcloud");
         for bad in [
             "http://i1.sndcdn.com/a.jpg",
             "https://evil.com/a.jpg",
             "https://sndcdn.com.evil.com/a",
+            "https://i.ytimg.com.evil.com/a.jpg",
+            "https://x.i.ytimg.com/a.jpg",
+            "http://i.ytimg.com/a.jpg",
             "javascript:alert(1)",
             "https://i1.sndcdn.com/a\".jpg",
             "",
@@ -721,6 +931,9 @@ mod tests {
             "http://soundcloud.com/a",
             "javascript:x",
             "https://soundcloud.com/a b",
+            "https://www.youtube.com/channel/x",
+            "https://www.youtube.com.evil/watch?v=x",
+            "https://www.youtube.com/watch?v=x\"y",
         ] {
             assert_eq!(safe_page(bad), "", "{bad}");
         }
@@ -743,14 +956,44 @@ mod tests {
         let out = clean_tracks(text).unwrap();
         assert_eq!(
             out,
-            r#"[{"id":1,"artist":"A","title":"<b>T</b>","duration":10,"art":"","url":"https://soundcloud.com/a/t"}]"#
+            r#"[{"id":1,"artist":"A","title":"<b>T</b>","duration":10,"art":"","url":"https://soundcloud.com/a/t","source":"soundcloud"}]"#
         );
+        // A source sent along is not taken: it comes from the page link.
+        let video = r#"[{"id":2,"artist":"K","title":"V","duration":5,"art":"https://i.ytimg.com/vi/x/hq.jpg","url":"https://www.youtube.com/watch?v=x","source":"<script>"}]"#;
+        assert!(clean_tracks(video).unwrap().ends_with(r#""source":"youtube"}]"#));
         assert!(clean_tracks("not json").is_err());
         let lists = clean_playlists(
             r#"[{"id":5,"title":"P","count":3,"art":"https://i1.sndcdn.com/p.jpg","user":"U"}]"#,
         )
         .unwrap();
         assert!(lists.contains("https://i1.sndcdn.com/p.jpg"));
+    }
+
+    #[test]
+    fn youtube_videos_are_checked_and_fit_one_line() {
+        assert!(video_id("dQw4w9WgXcQ") && video_id("a_b-c123456"));
+        for bad in ["", "dQw4w9WgXc", "dQw4w9WgXcQQ", "dQw4w9WgX Q", "dQw4w9WgX,Q", "../../etc/x"] {
+            assert!(!video_id(bad), "{bad}");
+        }
+        let ok: Cmd = serde_json::from_str(r#"{"do":"ytplay","videos":["dQw4w9WgXcQ"]}"#).unwrap();
+        assert!(matches!(ok, Cmd::Ytplay { .. }));
+        assert!(serde_json::from_str::<List>(r#"{"kind":"ytfind","q":"кино"}"#).is_ok());
+        assert!(serde_json::from_str::<List>(r#"{"kind":"ytliked"}"#).is_ok());
+        for kind in ["ytsubs", "ytrecs", "ythistory", "ytplaylists"] {
+            assert!(serde_json::from_str::<List>(&format!(r#"{{"kind":"{kind}"}}"#)).is_ok(), "{kind}");
+        }
+        assert!(playlist_id("PLabc_DEF-123") && playlist_id("WL"));
+        assert!(!playlist_id("PL x") && !playlist_id("P") && !playlist_id("PL\nNEXT"));
+        let lists = clean_youtube_playlists(
+            r#"[{"id":"PLok","title":"A &amp; B","count":"3 видео","art":"https://evil.com/x.jpg"},{"id":"bad id","title":"x"}]"#,
+        )
+        .unwrap();
+        assert_eq!(lists, r#"[{"id":"PLok","title":"A & B","count":"3 видео","art":""}]"#);
+        assert_eq!(290 / 12 * 12 - 1, 287);
+        assert_eq!(
+            youtube_problem("not signed in to YouTube (the bot's /admin -> YouTube)"),
+            "нужен вход в YouTube: «Подключения» → YouTube → «Войти»"
+        );
     }
 
     #[test]

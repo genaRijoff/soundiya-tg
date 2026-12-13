@@ -1,16 +1,20 @@
 [package]
 name = "soundiya-tg"
-version = "0.1.17"
+version = "0.1.19"
 edition = "2024"
 license = "MIT"
 description = "Telegram remote for soundiya on Yandex Stations: now playing, queue, controls"
 publish = false
 
 [dependencies]
+base64 = "0.22"
+libc = "0.2"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt", "macros", "net", "time", "io-util", "signal", "sync", "process"] }
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
 
 [profile.release]
 opt-level = "z"

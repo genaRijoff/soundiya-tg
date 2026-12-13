@@ -57,6 +57,39 @@ pub struct Bot {
     last_action: Mutex<Option<Action>>,
     /// The web panel's PIN, sessions and caches (`panel`).
     panel: crate::panel::Panel,
+    /// "Алиса, узнай …": Gemini, its keys, the conversation so far (`ask`).
+    ask: Arc<crate::ask::Asker>,
+    /// Why questions do not reach the bot (an old soundiya), for `/admin`.
+    ask_problem: Mutex<Option<String>>,
+    /// When each kind of "узнай" trouble was last reported to the owners.
+    ask_alerts: Mutex<HashMap<&'static str, Instant>>,
+    /// An owner's chat whose next message becomes the agent's rules ("✏️ Изменить"), and since
+    /// when.
+    rules_wait: Mutex<Option<(i64, Instant)>>,
+    /// The task that waits for the YouTube code to be entered, one at a time.
+    youtube_watch: Mutex<Option<tokio::task::AbortHandle>>,
+}
+
+/// soundiya's answer to `QUESTIONS`.
+#[derive(Default, serde::Deserialize)]
+struct QuestionsReply {
+    #[serde(default)]
+    warm: bool,
+    /// The hint is for a phrase of the conversation.
+    #[serde(default)]
+    warm_talk: bool,
+    #[serde(default)]
+    questions: Vec<String>,
+    /// Phrases of the conversation with the agent.
+    #[serde(default)]
+    talk: Vec<TalkItem>,
+}
+
+#[derive(serde::Deserialize)]
+struct TalkItem {
+    kind: String,
+    #[serde(default)]
+    text: String,
 }
 
 /// More pending requests than this are ignored, so strangers cannot flood the owners.
@@ -163,6 +196,7 @@ impl Bot {
         seen_path: PathBuf,
         access_path: PathBuf,
         panel: crate::panel::Panel,
+        ask: Arc<crate::ask::Asker>,
     ) -> Self {
         let github = config
             .updates
@@ -186,6 +220,11 @@ impl Bot {
             wanted: Mutex::default(),
             wake: Notify::new(),
             panel,
+            ask,
+            ask_problem: Mutex::new(None),
+            ask_alerts: Mutex::default(),
+            rules_wait: Mutex::default(),
+            youtube_watch: Mutex::default(),
         }
     }
 
@@ -217,6 +256,77 @@ impl Bot {
         limit: Duration,
     ) -> Result<String, String> {
         soundiya::command_within(&self.socket, command, argument, limit).await
+    }
+
+    /// The "узнай" and conversation settings.
+    pub fn gemini_settings(&self) -> crate::ask::Settings {
+        self.ask_settings()
+    }
+
+    /// How many Gemini keys there are and how many rest at a limit (never the keys).
+    pub fn gemini_keys(&self) -> crate::panel::settings::Keys {
+        let (keys, error) = self.ask.pool.status();
+        crate::panel::settings::Keys {
+            count: keys.len(),
+            paused: keys.iter().filter(|k| k.paused.is_some()).count(),
+            error,
+        }
+    }
+
+    /// A change of the Gemini settings from the panel, checked as the menus check them and
+    /// saved; when nothing listens any more, Alice answers again at once (as in the menus).
+    pub async fn change_gemini_settings(
+        &self,
+        change: &crate::panel::settings::Change,
+    ) -> Result<(), String> {
+        let turned_off = {
+            let mut access = self.access.lock().unwrap();
+            let mut settings = access.ask();
+            let listened = settings.listens();
+            crate::panel::settings::apply(&mut settings, change)?;
+            let turned_off = listened && !settings.listens();
+            access.ask = Some(settings);
+            turned_off
+        };
+        self.save_access()?;
+        if turned_off {
+            let _ = self.command("ASKOFF", "").await;
+        }
+        Ok(())
+    }
+
+    /// "Проверить голос" on the panel: a short phrase in the voice of "узнай" answers or of the
+    /// agent (`agent`), on the speaker; what went wrong, in plain words.
+    pub async fn voice_test(&self, agent: bool) -> Result<(), String> {
+        use crate::ask::{Outcome, Why};
+        let settings = self.ask_settings();
+        let (voice, phrase) = if agent {
+            (
+                settings.agent_voice().to_owned(),
+                format!("Привет! Я {}. Давай поговорим!", settings.name),
+            )
+        } else {
+            (
+                settings.voice.clone(),
+                "Привет! Я на связи и готов ответить на вопрос.".to_owned(),
+            )
+        };
+        if voice == crate::ask::ALICE {
+            return self
+                .command("SAY", "Привет! Я на связи и готова ответить на вопрос.")
+                .await
+                .map(drop)
+                .map_err(|e| format!("Алиса не сказала: {e}"));
+        }
+        let volume = self.access.lock().unwrap().voice_volume();
+        match self.ask.sample(&voice, &phrase, volume).await {
+            Outcome::Failed { say, why } => Err(match why {
+                Why::NoKeys => format!("{say} Ключи Gemini добавляются в Telegram: /admin → «узнай»."),
+                Why::Trouble(detail) | Why::Speaker(detail) => format!("{say} ({detail})"),
+                _ => say,
+            }),
+            _ => Ok(()),
+        }
     }
 
     pub async fn tell_owners(&self, text: &str) {
@@ -432,7 +542,22 @@ impl Bot {
         else {
             return;
         };
+        // "✏️ Изменить" in the rules menu: the owner's next message is the agent's rules; a
+        // command instead cancels that.
+        let waiting = self.take_rules_wait(chat);
+        if waiting && role == Role::Owner && !text.starts_with('/') {
+            return self.save_rules(chat, text).await;
+        }
         let Some(command) = text.strip_prefix('/') else {
+            // "ютуб Сплин" is a YouTube search, "ютуб" alone the liked videos.
+            if let Some(query) = youtube_query(text) {
+                let command = if query.is_empty() {
+                    "YTLIKES"
+                } else {
+                    "YTPLAY"
+                };
+                return self.play(chat, command, query).await;
+            }
             // Plain text is a search or a soundcloud.com link.
             return self.play(chat, "PLAY", text).await;
         };
@@ -457,9 +582,11 @@ impl Bot {
             }
             "users" => return self.send_users(chat).await,
             "notify" => return self.notify_command(chat, argument).await,
-            "voice" | "voicevol" | "admin" if role != Role::Owner => {
+            "voice" | "voicevol" | "admin" | "askskip" | "askname" if role != Role::Owner => {
                 return self.reply(chat, "Это может только владелец колонки.").await;
             }
+            "askskip" => return self.askskip_command(chat, argument).await,
+            "askname" => return self.askname_command(chat, argument).await,
             "voicevol" => return self.voicevol_command(chat, argument).await,
             "voice" => return self.voice_command(chat, argument).await,
             "admin" => return self.send_admin(chat).await,
@@ -502,6 +629,442 @@ impl Bot {
             }
             Err(e) => self.reply(chat, &format!("⚠️ {}", view::esc(&e))).await,
         }
+    }
+
+    // ---- "Алиса, узнай …" ----
+
+    fn ask_settings(&self) -> crate::ask::Settings {
+        self.access.lock().unwrap().ask()
+    }
+
+    pub async fn youtube_status(&self) -> Result<admin::YouTubeStatus, String> {
+        let json = self
+            .command("YTAUTH", "")
+            .await
+            .map_err(|e| youtube_problem(&e))?;
+        serde_json::from_str(&json).map_err(|_| "непонятный ответ soundiya".to_owned())
+    }
+
+    async fn youtube_menu(&self) -> (String, serde_json::Value) {
+        let status = self.youtube_status().await;
+        admin::youtube_menu(status.as_ref().map_err(String::as_str))
+    }
+
+    /// After "🔑 Войти": soundiya waits for the code to be entered; this waits with it and
+    /// turns the menu into the signed-in one (or shows why not) when it is over.
+    fn watch_youtube_login(self: &Arc<Self>, chat: i64, message_id: i64) {
+        const EVERY: Duration = Duration::from_secs(4);
+        const LONGEST: Duration = Duration::from_secs(31 * 60);
+        let bot = self.clone();
+        let task = tokio::spawn(async move {
+            let started = Instant::now();
+            while started.elapsed() < LONGEST {
+                tokio::time::sleep(EVERY).await;
+                let Ok(status) = bot.youtube_status().await else {
+                    continue;
+                };
+                if status.signed_in || status.code.is_empty() {
+                    let (mut text, keyboard) = admin::youtube_menu(Ok(&status));
+                    if status.signed_in {
+                        text = format!("✅ Вход в YouTube выполнен.\n\n{text}");
+                    }
+                    if let Err(e) = bot.api.edit(chat, message_id, &text, Some(keyboard)).await {
+                        eprintln!("telegram: youtube menu: {e}");
+                    }
+                    return;
+                }
+            }
+        });
+        if let Some(old) = self
+            .youtube_watch
+            .lock()
+            .unwrap()
+            .replace(task.abort_handle())
+        {
+            old.abort();
+        }
+    }
+
+    fn talk_menu(&self) -> (String, serde_json::Value) {
+        let problem = self.ask_problem.lock().unwrap().clone();
+        admin::talk_menu(&self.ask_settings(), problem.as_deref())
+    }
+
+    fn ask_menu(&self) -> (String, serde_json::Value) {
+        let settings = self.ask_settings();
+        let (keys, key_error) = self.ask.pool.status();
+        let problem = self.ask_problem.lock().unwrap().clone();
+        admin::ask_menu(
+            &settings,
+            &keys,
+            key_error.as_deref(),
+            problem.as_deref(),
+            crate::ask::clock::local_offset(),
+        )
+    }
+
+    /// While the owner keeps it on, waits for "узнай …" questions and phrases of the
+    /// conversation: a long poll, so soundiya keeps taking them from Alice and hands each over
+    /// the moment she has recognized it. A new one cuts the answer to the previous one short.
+    pub async fn watch_questions(self: Arc<Self>) {
+        const WAIT_MS: u64 = 20_000;
+        let mut asking = false;
+        let mut current: Option<tokio::task::AbortHandle> = None;
+        loop {
+            let settings = self.ask_settings();
+            if !settings.listens() {
+                if asking {
+                    // Alice answers again at once, not only when the lease runs out.
+                    let _ = self.command("ASKOFF", "").await;
+                    asking = false;
+                }
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                continue;
+            }
+            let argument = settings.questions_argument(WAIT_MS);
+            let reply = soundiya::command_within(
+                &self.socket,
+                "QUESTIONS",
+                &argument,
+                Duration::from_millis(WAIT_MS + 10_000),
+            )
+            .await;
+            match reply {
+                Ok(json) => {
+                    asking = true;
+                    if self.ask_problem.lock().unwrap().take().is_some() {
+                        eprintln!("ask: soundiya takes questions now");
+                    }
+                    let reply: QuestionsReply = serde_json::from_str(&json).unwrap_or_default();
+                    // The owner may have changed something while the poll waited. A question is
+                    // answered all the same: Alice was silenced for it.
+                    let settings = self.ask_settings();
+                    if reply.warm {
+                        self.ask.warm(&settings, reply.warm_talk);
+                    }
+                    let talk = reply
+                        .talk
+                        .into_iter()
+                        .filter_map(|item| {
+                            crate::ask::TalkKind::parse(&item.kind).map(|kind| (kind, item.text))
+                        })
+                        .next_back();
+                    let bot = self.clone();
+                    let answer = match (talk, reply.questions.into_iter().next_back()) {
+                        (Some((kind, said)), _) => Some(tokio::spawn(async move {
+                            bot.answer_talk(kind, said, settings).await
+                        })),
+                        (None, Some(question)) => Some(tokio::spawn(async move {
+                            bot.answer_question(question, settings).await
+                        })),
+                        (None, None) => None,
+                    };
+                    if let Some(answer) = answer
+                        && let Some(old) = current.replace(answer.abort_handle())
+                    {
+                        old.abort();
+                    }
+                }
+                Err(e) => {
+                    let old = e == "unknown command";
+                    let problem = if old {
+                        "Эта soundiya не знает «узнай» — обновите её (/updates)".to_owned()
+                    } else {
+                        format!("soundiya: {e}")
+                    };
+                    {
+                        let mut known = self.ask_problem.lock().unwrap();
+                        if known.as_deref() != Some(problem.as_str()) {
+                            eprintln!("ask: {problem}");
+                            *known = Some(problem);
+                        }
+                    }
+                    tokio::time::sleep(Duration::from_secs(if old { 60 } else { 5 })).await;
+                }
+            }
+        }
+    }
+
+    /// Lets Alice answer "узнай" herself again at once (the bot is stopping).
+    pub async fn stop_questions(&self) {
+        if self.ask_settings().listens() {
+            let _ = self.command("ASKOFF", "").await;
+        }
+    }
+
+    async fn answer_question(self: Arc<Self>, question: String, settings: crate::ask::Settings) {
+        use crate::ask::Outcome;
+        let volume = self.access.lock().unwrap().voice_volume();
+        let outcome = self.ask.answer(&question, &settings, volume).await;
+        let say = match &outcome {
+            Outcome::Spoken { .. } => None,
+            Outcome::Text { text, .. } => Some(text.clone()),
+            Outcome::Failed { say, why } => {
+                self.ask_alert(why).await;
+                Some(say.clone())
+            }
+        };
+        if let Some(text) = say.filter(|t| !t.is_empty())
+            && let Err(e) = self.command("SAY", &text).await
+        {
+            eprintln!("ask: say: {e}");
+        }
+        if settings.copy {
+            let line = match &outcome {
+                Outcome::Spoken { words, .. } if words.trim().is_empty() => {
+                    "💬 (ответ голосом)".to_owned()
+                }
+                Outcome::Spoken { words: text, .. } | Outcome::Text { text, .. } => {
+                    format!("💬 {}", view::esc(text.trim()))
+                }
+                Outcome::Failed { say, .. } => format!("⚠️ {}", view::esc(say)),
+            };
+            let copy = format!("🧠 <b>Узнай:</b> {}\n{line}", view::esc(&question));
+            for &owner in &self.config.users {
+                if let Err(e) = self.api.send(owner, &copy, None, true).await {
+                    eprintln!("telegram: ask copy: {e}");
+                }
+            }
+        }
+    }
+
+    /// A phrase of the conversation: the agent answers in its voice; when it cannot, Alice says
+    /// why (and the conversation may go on with "Алиса, …").
+    async fn answer_talk(
+        self: Arc<Self>,
+        kind: crate::ask::TalkKind,
+        said: String,
+        settings: crate::ask::Settings,
+    ) {
+        use crate::ask::{Outcome, TalkKind};
+        let volume = self.access.lock().unwrap().voice_volume();
+        let outcome = self.ask.talk(kind, &said, &settings, volume).await;
+        if let Outcome::Failed { say, why } = &outcome {
+            self.ask_alert(why).await;
+            if let Err(e) = self.command("SAY", say).await {
+                eprintln!("ask: say: {e}");
+            }
+        }
+        if settings.copy {
+            let name = view::esc(&settings.name);
+            let heard = match kind {
+                TalkKind::Start if said.is_empty() => format!("👋 Позвали: {name}"),
+                TalkKind::Bye => format!("👋 Прощание: {}", view::esc(&said)),
+                _ => format!("🗨 {}", view::esc(&said)),
+            };
+            let line = match &outcome {
+                Outcome::Spoken { words, .. } if words.trim().is_empty() => {
+                    format!("💬 <b>{name}:</b> (ответ голосом)")
+                }
+                Outcome::Spoken { words: text, .. } | Outcome::Text { text, .. } => {
+                    format!("💬 <b>{name}:</b> {}", view::esc(text.trim()))
+                }
+                Outcome::Failed { say, .. } => format!("⚠️ {}", view::esc(say)),
+            };
+            let copy = format!("{heard}\n{line}");
+            for &owner in &self.config.users {
+                if let Err(e) = self.api.send(owner, &copy, None, true).await {
+                    eprintln!("telegram: talk copy: {e}");
+                }
+            }
+        }
+    }
+
+    /// Tells the owners about keys that do not work or limits that ran out, now and then.
+    async fn ask_alert(&self, why: &crate::ask::Why) {
+        use crate::ask::Why;
+        let Some((kind, every)) = why.alert() else {
+            return;
+        };
+        {
+            let mut alerts = self.ask_alerts.lock().unwrap();
+            if alerts.get(kind).is_some_and(|at| at.elapsed() < every) {
+                return;
+            }
+            alerts.insert(kind, Instant::now());
+        }
+        let text = match why {
+            Why::NoKeys => format!(
+                "🧠 «Алиса, узнай …»: нет ключа Gemini.\n\n{}",
+                admin::ADD_KEY_HELP
+            ),
+            Why::Refused => {
+                "🧠 «Алиса, узнай …»: Google не принимает ключи Gemini. Посмотри их в /admin."
+                    .to_owned()
+            }
+            Why::Limits(until) => format!(
+                "🧠 «Алиса, узнай …»: лимит Gemini исчерпан, восстановится в {}.\n\
+                 Ключ из другого проекта Google добавит лимит.\n\n{}",
+                crate::ask::clock::local_clock(*until, crate::ask::clock::local_offset()),
+                admin::ADD_KEY_HELP
+            ),
+            _ => return,
+        };
+        for &owner in &self.config.users {
+            if let Err(e) = self.api.send(owner, &text, None, false).await {
+                eprintln!("telegram: ask alert: {e}");
+            }
+        }
+    }
+
+    /// The test buttons: a short phrase in the chosen voice — of "узнай" answers, or of the
+    /// agent (`agent`).
+    async fn test_voice(self: Arc<Self>, chat: i64, agent: bool) {
+        use crate::ask::Outcome;
+        let settings = self.ask_settings();
+        let (voice, phrase) = if agent {
+            (
+                settings.agent_voice().to_owned(),
+                format!("Привет! Я {}. Давай поговорим!", settings.name),
+            )
+        } else {
+            (
+                settings.voice.clone(),
+                "Привет! Я на связи и готов ответить на вопрос.".to_owned(),
+            )
+        };
+        let problem = if voice == crate::ask::ALICE {
+            self.command("SAY", "Привет! Я на связи и готова ответить на вопрос.")
+                .await
+                .err()
+                .map(|e| format!("Алиса не сказала: {e}"))
+        } else {
+            let volume = self.access.lock().unwrap().voice_volume();
+            match self.ask.sample(&voice, &phrase, volume).await {
+                Outcome::Failed { say, why } => Some(match why {
+                    crate::ask::Why::NoKeys => format!("{say}\n\n{}", admin::ADD_KEY_HELP),
+                    crate::ask::Why::Trouble(detail) | crate::ask::Why::Speaker(detail) => {
+                        format!("{say}\n<i>{}</i>", view::esc(&detail))
+                    }
+                    _ => say,
+                }),
+                _ => None,
+            }
+        };
+        if let Some(problem) = problem
+            && let Err(e) = self
+                .api
+                .send(chat, &format!("⚠️ {problem}"), None, true)
+                .await
+        {
+            eprintln!("telegram: ask test: {e}");
+        }
+    }
+
+    /// Whether `chat`'s next message was awaited as the agent's rules (for ten minutes after
+    /// "✏️ Изменить"); the wait ends either way.
+    fn take_rules_wait(&self, chat: i64) -> bool {
+        const RULES_WAIT: Duration = Duration::from_secs(10 * 60);
+        let mut wait = self.rules_wait.lock().unwrap();
+        match *wait {
+            Some((waiting, since)) if waiting == chat => {
+                *wait = None;
+                since.elapsed() < RULES_WAIT
+            }
+            _ => false,
+        }
+    }
+
+    /// The owner's message after "✏️ Изменить": the agent's rules from the next phrase on.
+    async fn save_rules(&self, chat: i64, text: &str) {
+        let rules = crate::ask::clean_rules(text);
+        let settings = {
+            let mut access = self.access.lock().unwrap();
+            let mut settings = access.ask();
+            settings.rules = rules;
+            access.ask = Some(settings.clone());
+            settings
+        };
+        if let Err(e) = self.save_access() {
+            return self.reply(chat, &format!("⚠️ {}", view::esc(&e))).await;
+        }
+        let cut = text.chars().count() > crate::ask::MAX_RULES_CHARS;
+        let (menu, keyboard) = admin::talk_rules(&settings, false);
+        let note = format!(
+            "✅ Правила сохранены{} — {} учтёт их со следующей фразы.\n\n{menu}",
+            if cut {
+                format!(" (обрезаны до {} знаков)", crate::ask::MAX_RULES_CHARS)
+            } else {
+                String::new()
+            },
+            view::esc(&settings.name)
+        );
+        if let Err(e) = self.api.send(chat, &note, Some(keyboard), false).await {
+            eprintln!("telegram: rules: {e}");
+        }
+    }
+
+    /// `/askname Имя`: what the agent of the conversations is called.
+    async fn askname_command(&self, chat: i64, argument: &str) {
+        let Some(name) = crate::ask::agent_name(argument) else {
+            let now = self.ask_settings().name;
+            return self
+                .reply(
+                    chat,
+                    &format!(
+                        "💬 Собеседника зовут {}.\n\n/askname Имя — другое имя: одно слово из букв, \
+                         от 2 до 20. Лучше короткое и чёткое, которое Алиса легко узнаёт: Витя, \
+                         Маша, Тоша.",
+                        view::esc(&now)
+                    ),
+                )
+                .await;
+        };
+        {
+            let mut access = self.access.lock().unwrap();
+            let mut settings = access.ask();
+            settings.name = name.clone();
+            access.ask = Some(settings);
+        }
+        if let Err(e) = self.save_access() {
+            return self.reply(chat, &format!("⚠️ {}", view::esc(&e))).await;
+        }
+        self.reply(
+            chat,
+            &format!(
+                "✅ Теперь собеседника зовут {0}: «Алиса, позови {0}» — с ближайшего вопроса \
+                 (до 20 секунд).",
+                view::esc(&name)
+            ),
+        )
+        .await;
+    }
+
+    /// `/askskip`: the topics Alice keeps answering herself.
+    async fn askskip_command(&self, chat: i64, argument: &str) {
+        const USAGE: &str = "/askskip погод, курс доллар — свой список (начала слов через запятую)\n\
+                             /askskip * — список soundiya: погода, курсы, пробки, новости, таймеры, \
+                             будильники, напоминания, что играет\n/askskip - — всё в Gemini";
+        let Some(skip) = crate::ask::parse_skip(argument) else {
+            let now = match self.ask_settings().skip {
+                None => "как задано в soundiya".to_owned(),
+                Some(list) if list.is_empty() => "никакие — всё уходит в Gemini".to_owned(),
+                Some(list) => list.join(", "),
+            };
+            return self
+                .reply(
+                    chat,
+                    &format!(
+                        "🧠 Темы, на которые отвечает сама Алиса: {}\n\n{USAGE}",
+                        view::esc(&now)
+                    ),
+                )
+                .await;
+        };
+        {
+            let mut access = self.access.lock().unwrap();
+            let mut settings = access.ask();
+            settings.skip = skip;
+            access.ask = Some(settings);
+        }
+        if let Err(e) = self.save_access() {
+            return self.reply(chat, &format!("⚠️ {}", view::esc(&e))).await;
+        }
+        self.reply(
+            chat,
+            "✅ Готово. Новый список действует со следующего вопроса.",
+        )
+        .await;
     }
 
     // ---- "Алиса, передай …" ----
@@ -736,6 +1299,11 @@ impl Bot {
     async fn play(&self, chat: i64, command: &str, argument: &str) {
         let what = match command {
             "FAV" => "❤️ Включаю лайки…".to_owned(),
+            "YTLIKES" => "❤️ Включаю лайки YouTube…".to_owned(),
+            "YTPLAY" => format!(
+                "▶️ Ищу на YouTube «{}»…",
+                view::esc(&soundiya::clean_argument(argument))
+            ),
             "RELATED" => "🔀 Ищу похожие…".to_owned(),
             "TOP" | "TRENDING" => "📈 Включаю чарт…".to_owned(),
             _ => format!(
@@ -914,7 +1482,19 @@ impl Bot {
             }
             "u" => self.on_update_button(&query, chat, message_id, value).await,
             "a" => self.on_access_button(&query, chat, message_id, value).await,
-            "x" => self.on_admin_button(&query, chat, message_id, value).await,
+            // Speaking takes seconds: the other updates must not wait for it.
+            "x" if value == "ait" || value == "acht" => {
+                self.answer(&query, "🔊 Сейчас колонка скажет пару слов")
+                    .await;
+                tokio::spawn(self.clone().test_voice(chat, value == "acht"));
+            }
+            "x" => {
+                self.on_admin_button(&query, chat, message_id, value).await;
+                // A YouTube code was asked for: wait for it to be entered (see the menu).
+                if value == "ytl" {
+                    self.watch_youtube_login(chat, message_id);
+                }
+            }
             _ => self.answer(&query, "").await,
         }
     }
@@ -1205,6 +1785,203 @@ impl Bot {
                 self.answer(query, "").await;
                 return self.updates_status(chat).await;
             }
+            ("ai", _) => Some(self.ask_menu()),
+            ("aio" | "aic", _) => {
+                let turned_off = {
+                    let mut access = self.access.lock().unwrap();
+                    let mut settings = access.ask();
+                    if action == "aio" {
+                        settings.on = !settings.on;
+                        toast = if settings.on {
+                            "🧠 «Алиса, узнай …» включено"
+                        } else {
+                            "🧠 «Алиса, узнай …» выключено"
+                        }
+                        .to_owned();
+                    } else {
+                        settings.copy = !settings.copy;
+                        toast = if settings.copy {
+                            "📨 Вопросы и ответы будут приходить сюда"
+                        } else {
+                            "📨 Копии выключены"
+                        }
+                        .to_owned();
+                    }
+                    let turned_off = action == "aio" && !settings.listens();
+                    access.ask = Some(settings);
+                    turned_off
+                };
+                // Alice answers "узнай" herself from this moment, not after the poll ends.
+                if turned_off {
+                    let _ = self.command("ASKOFF", "").await;
+                }
+                Some(self.ask_menu())
+            }
+            ("yt", _) => Some(self.youtube_menu().await),
+            ("ytl", _) => {
+                if let Err(e) = self.command("YTLOGIN", "").await {
+                    toast = format!("⚠️ {}", youtube_problem(&e));
+                }
+                Some(self.youtube_menu().await)
+            }
+            ("ytx", _) => {
+                if self.command("YTLOGOUT", "").await.is_ok() {
+                    toast = "🚪 Вышли из YouTube".to_owned();
+                }
+                Some(self.youtube_menu().await)
+            }
+            ("ytp", _) => {
+                toast = match self.command("YTLIKES", "").await {
+                    Ok(_) => "❤️ Включаю лайки YouTube".to_owned(),
+                    Err(e) => format!("⚠️ {}", youtube_problem(&e)),
+                };
+                Some(self.youtube_menu().await)
+            }
+            ("ach", _) => {
+                self.take_rules_wait(chat);
+                Some(self.talk_menu())
+            }
+            ("acho", _) => {
+                let turned_off = {
+                    let mut access = self.access.lock().unwrap();
+                    let mut settings = access.ask();
+                    settings.talk = !settings.talk;
+                    toast = if settings.talk {
+                        format!(
+                            "💬 Разговор с {} включён",
+                            crate::ask::instrumental(&settings.name)
+                        )
+                    } else {
+                        "💬 Разговор выключен".to_owned()
+                    };
+                    let turned_off = !settings.listens();
+                    access.ask = Some(settings);
+                    turned_off
+                };
+                if turned_off {
+                    let _ = self.command("ASKOFF", "").await;
+                }
+                Some(self.talk_menu())
+            }
+            ("achv", _) => Some(admin::talk_voices(&self.access.lock().unwrap().ask())),
+            ("achc", _) => Some(admin::talk_characters(&self.access.lock().unwrap().ask())),
+            ("achcs", _) => {
+                let mut access = self.access.lock().unwrap();
+                if crate::ask::CHARACTERS.iter().any(|c| c.id == arg) {
+                    let mut settings = access.ask();
+                    settings.character = arg.to_owned();
+                    toast = format!(
+                        "🎭 Характер: {}",
+                        crate::ask::character(arg).title(settings.she)
+                    );
+                    access.ask = Some(settings);
+                }
+                Some(admin::talk_characters(&access.ask()))
+            }
+            ("achg", _) => Some(admin::talk_gender(&self.access.lock().unwrap().ask())),
+            ("achgs", _) if matches!(arg, "he" | "she") => {
+                let mut access = self.access.lock().unwrap();
+                let mut settings = access.ask();
+                settings.she = arg == "she";
+                toast = format!(
+                    "👤 {}: {}",
+                    settings.name,
+                    if settings.she { "она" } else { "он" }
+                );
+                access.ask = Some(settings);
+                Some(admin::talk_gender(&access.ask()))
+            }
+            ("achr", _) => {
+                // Also "✖️ Отмена" while the rules are awaited.
+                self.take_rules_wait(chat);
+                Some(admin::talk_rules(&self.access.lock().unwrap().ask(), false))
+            }
+            ("achre", _) => {
+                *self.rules_wait.lock().unwrap() = Some((chat, Instant::now()));
+                Some(admin::talk_rules(&self.access.lock().unwrap().ask(), true))
+            }
+            ("achrc", _) => {
+                let mut access = self.access.lock().unwrap();
+                let mut settings = access.ask();
+                settings.rules.clear();
+                access.ask = Some(settings);
+                toast = "🗑 Свои правила удалены".to_owned();
+                Some(admin::talk_rules(&access.ask(), false))
+            }
+            ("achp", _) => Some(admin::talk_prompt(&self.access.lock().unwrap().ask())),
+            ("achvs", _) => {
+                let mut access = self.access.lock().unwrap();
+                if crate::ask::VOICES.iter().any(|v| v.id == arg) {
+                    let mut settings = access.ask();
+                    settings.talk_voice = arg.to_owned();
+                    access.ask = Some(settings);
+                    toast = format!("🗣 Голос: {}", crate::ask::voice_name(arg));
+                }
+                Some(admin::talk_voices(&access.ask()))
+            }
+            ("acha", _) => Some(admin::talk_ages(&self.access.lock().unwrap().ask())),
+            ("achas", Some(age)) => {
+                let mut access = self.access.lock().unwrap();
+                let age = u8::try_from(age)
+                    .ok()
+                    .filter(|a| *a == 0 || crate::ask::CHILD_AGES.contains(a));
+                if let Some(age) = age {
+                    let mut settings = access.ask();
+                    settings.child_age = age;
+                    access.ask = Some(settings);
+                    toast = if age == 0 {
+                        "👶 Детский режим выключен".to_owned()
+                    } else {
+                        format!("👶 Детский режим: {}", crate::ask::years(age))
+                    };
+                }
+                Some(admin::talk_ages(&access.ask()))
+            }
+            ("achm", _) => {
+                {
+                    let mut access = self.access.lock().unwrap();
+                    let mut settings = access.ask();
+                    settings.talk_minutes = admin::next_talk_minutes(settings.talk_minutes);
+                    toast = format!(
+                        "⏱ Разговор: {}",
+                        crate::ask::talk_length(settings.talk_minutes)
+                    );
+                    access.ask = Some(settings);
+                }
+                Some(self.talk_menu())
+            }
+            ("aiv", _) => Some(admin::ask_voices(&self.access.lock().unwrap().ask())),
+            ("aivs", _) => {
+                let known =
+                    arg == crate::ask::ALICE || crate::ask::VOICES.iter().any(|v| v.id == arg);
+                let mut access = self.access.lock().unwrap();
+                if known {
+                    let mut settings = access.ask();
+                    settings.voice = arg.to_owned();
+                    access.ask = Some(settings);
+                    toast = format!("🗣 Голос: {}", crate::ask::voice_name(arg));
+                }
+                Some(admin::ask_voices(&access.ask()))
+            }
+            ("aik", _) => Some(admin::ask_keys(&self.ask.pool.status().0)),
+            ("aikd", _) => {
+                let keys = self.ask.pool.status().0;
+                admin::ask_confirm_remove(&keys, arg).or_else(|| {
+                    toast = "Список ключей изменился".into();
+                    Some(admin::ask_keys(&keys))
+                })
+            }
+            ("aikD", _) => {
+                let keys = self.ask.pool.status().0;
+                toast = match admin::key_at(&keys, arg) {
+                    Some(number) => match crate::ask::keys::remove(self.ask.keys_path(), number) {
+                        Ok(mask) => format!("🗑 Ключ {mask} удалён"),
+                        Err(e) => format!("⚠️ {e}"),
+                    },
+                    None => "Список ключей изменился".into(),
+                };
+                Some(self.ask_menu())
+            }
             ("l", Some(id)) => admin::listener(&self.access.lock().unwrap(), mode, id),
             ("v", Some(id)) => {
                 let mut access = self.access.lock().unwrap();
@@ -1256,8 +2033,24 @@ impl Bot {
             },
             _ => None,
         };
-        if matches!(action, "vm" | "vv" | "v" | "n" | "sm" | "pn")
-            && let Err(e) = self.save_access()
+        if matches!(
+            action,
+            "vm" | "vv"
+                | "v"
+                | "n"
+                | "sm"
+                | "pn"
+                | "aio"
+                | "aic"
+                | "aivs"
+                | "acho"
+                | "achvs"
+                | "achas"
+                | "achm"
+                | "achcs"
+                | "achgs"
+                | "achrc"
+        ) && let Err(e) = self.save_access()
         {
             toast = format!("⚠️ {e}");
         }
@@ -1693,8 +2486,79 @@ pub async fn check(api: &Api, socket: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
+/// "ютуб Сплин", "YouTube: Сплин", "yt Сплин" → "Сплин"; "ютуб" alone → "".
+fn youtube_query(text: &str) -> Option<&str> {
+    let lower = text.to_lowercase();
+    ["ютуб", "youtube", "yt"].iter().find_map(|word| {
+        let rest = lower.strip_prefix(word)?;
+        if !(rest.is_empty() || rest.starts_with([' ', ',', ':'])) {
+            return None;
+        }
+        // The same length in the original: lower case keeps these words' byte lengths.
+        Some(
+            text[word.len()..]
+                .trim_start_matches([' ', ',', ':'])
+                .trim(),
+        )
+    })
+}
+
+/// soundiya's error about YouTube, for the owner.
+fn youtube_problem(error: &str) -> String {
+    if error == "unknown command" {
+        "Эта soundiya не знает YouTube — обновите её (/updates)".to_owned()
+    } else {
+        format!("soundiya: {error}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn youtube_is_searched_from_the_chat_by_its_name() {
+        use super::youtube_query;
+        assert_eq!(youtube_query("ютуб Сплин"), Some("Сплин"));
+        assert_eq!(
+            youtube_query("Ютуб, Кино группа крови"),
+            Some("Кино группа крови")
+        );
+        assert_eq!(youtube_query("YouTube: lofi"), Some("lofi"));
+        assert_eq!(youtube_query("yt daft punk"), Some("daft punk"));
+        assert_eq!(youtube_query("ютуб"), Some(""));
+        assert_eq!(youtube_query("ютубер года"), None);
+        assert_eq!(youtube_query("Сплин"), None);
+        assert_eq!(
+            super::youtube_problem("unknown command"),
+            "Эта soundiya не знает YouTube — обновите её (/updates)"
+        );
+    }
+
+    /// soundiya's `QUESTIONS` answers as it writes them (keys in its order), old and new.
+    #[test]
+    fn soundiyas_questions_are_read_with_the_conversation() {
+        let old: super::QuestionsReply =
+            serde_json::from_str(r#"{"questions":["сколько до Луны"],"warm":false}"#).unwrap();
+        assert_eq!(old.questions, ["сколько до Луны"]);
+        assert!(old.talk.is_empty() && !old.warm && !old.warm_talk);
+        let new: super::QuestionsReply = serde_json::from_str(
+            r#"{"questions":[],"talk":[{"kind":"start","text":""},{"kind":"say","text":"а почему?"}],"warm":true,"warm_talk":true}"#,
+        )
+        .unwrap();
+        assert!(new.warm && new.warm_talk && new.questions.is_empty());
+        let talk: Vec<_> = new
+            .talk
+            .iter()
+            .map(|t| (crate::ask::TalkKind::parse(&t.kind), t.text.as_str()))
+            .collect();
+        assert_eq!(
+            talk,
+            [
+                (Some(crate::ask::TalkKind::Start), ""),
+                (Some(crate::ask::TalkKind::Say), "а почему?")
+            ]
+        );
+    }
+
     use super::recipients;
 
     #[test]
