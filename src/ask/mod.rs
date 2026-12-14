@@ -631,17 +631,11 @@ pub struct Asker {
     searched: Mutex<Option<bool>>,
 }
 
-/// A refusal of Google Search rather than of the model: a free tier without search for this
-/// model, or the search's own limit. The model still answers without it.
-fn search_refused(failure: &Failure) -> bool {
-    match failure {
-        Failure::Model(_) => true,
-        Failure::Limit { detail, .. } => {
-            let detail = detail.to_lowercase();
-            detail.contains("search") || detail.contains("grounding")
-        }
-        _ => false,
-    }
+/// A failure that Google Search may be behind: a request with it refused as a limit or as an
+/// unavailable model. Google words a refused search like any other limit ("You exceeded your
+/// current quota"), so only the same request without it tells the two apart.
+fn may_be_the_search(failure: &Failure) -> bool {
+    matches!(failure, Failure::Model(_) | Failure::Limit { .. })
 }
 
 /// Said by a Gemini voice: these words would wake the station in the middle of the answer.
@@ -857,12 +851,23 @@ impl Asker {
         !refused.contains_key(&(key.to_owned(), model.to_owned()))
     }
 
-    /// A key and model refused Google Search: asked without it for a while.
-    fn refuse_search(&self, key: &str, model: &str, failure: &Failure) {
+    /// A request with Google Search failed in a way the search may be behind: the same key and
+    /// model are asked again at once without it.
+    fn suspect_search(&self, key: &str, model: &str, failure: &Failure) {
         eprintln!(
-            "ask: {model} {}: no Google Search here, answering without it: {}",
+            "ask: {model} {} with Google Search: {}; asking without it",
             keys::mask(key),
             failure.detail()
+        );
+    }
+
+    /// A key and model answered without Google Search what they refused with it: asked
+    /// without it for a while.
+    fn refuse_search(&self, key: &str, model: &str) {
+        eprintln!(
+            "ask: {model} {}: no Google Search here, asked without it for {} h",
+            keys::mask(key),
+            NO_SEARCH_FOR.as_secs() / 3600
         );
         self.no_search
             .lock()
@@ -1004,8 +1009,13 @@ impl Asker {
                     Some((key, live))
                 }
                 Err(failure) => {
-                    if search && search_refused(&failure) {
-                        me.refuse_search(&key, &model, &failure);
+                    // The question itself finds out whether the search was behind it.
+                    if search && may_be_the_search(&failure) {
+                        eprintln!(
+                            "ask: {model} {} with Google Search: {}",
+                            keys::mask(&key),
+                            failure.detail()
+                        );
                     } else {
                         me.note(&key, &model, &failure);
                     }
@@ -1084,7 +1094,8 @@ impl Asker {
 
     async fn answer_in_text(&self, question: &str, search: bool) -> Outcome {
         let (system, history) = (instructions(true, search), self.recent());
-        let mut queue: std::collections::VecDeque<(String, String)> = self
+        // Model, key, and whether it is asked again without the search.
+        let mut queue: std::collections::VecDeque<(String, String, bool)> = self
             .endpoints
             .text_models
             .iter()
@@ -1092,7 +1103,7 @@ impl Asker {
                 self.pool
                     .keys_for(m)
                     .into_iter()
-                    .map(move |k| (m.clone(), k))
+                    .map(move |k| (m.clone(), k, false))
             })
             .collect();
         let Some(first) = queue.pop_front() else {
@@ -1100,12 +1111,12 @@ impl Asker {
         };
         let (http, api) = (&self.http, &self.endpoints.api);
         let (system, history) = (&system, &history);
-        let ask = |(model, key): (String, String)| {
-            let search = search && self.may_search(&key, &model);
+        let ask = |(model, key, plain): (String, String, bool)| {
+            let search = search && !plain && self.may_search(&key, &model);
             async move {
                 let result =
                     gemini::text(http, api, &key, &model, system, history, question, search).await;
-                (model, key, search, result)
+                (model, key, search, plain, result)
             }
         };
         let started = tokio::time::Instant::now();
@@ -1116,18 +1127,21 @@ impl Asker {
         let (mut passing, mut last_trouble, mut hedged) = (0, None, false);
         loop {
             tokio::select! {
-                Some((model, key, searched, result)) = futures_util::StreamExt::next(&mut running) => match result {
+                Some((model, key, searched, plain, result)) = futures_util::StreamExt::next(&mut running) => match result {
                     Ok(text) => {
                         self.pool.worked(&key, &model);
+                        if plain {
+                            self.refuse_search(&key, &model);
+                        }
                         if search {
                             *self.searched.lock().unwrap() = Some(searched);
                         }
                         return Outcome::Text { text: sayable(&text), model };
                     }
                     // The same key and model, at once, without the search.
-                    Err(failure) if searched && search_refused(&failure) => {
-                        self.refuse_search(&key, &model, &failure);
-                        queue.push_front((model, key));
+                    Err(failure) if searched && may_be_the_search(&failure) => {
+                        self.suspect_search(&key, &model, &failure);
+                        queue.push_front((model, key, true));
                         if running.is_empty()
                             && let Some(next) = queue.pop_front()
                         {
@@ -1147,7 +1161,7 @@ impl Asker {
                         }
                         // This model is not there: its other keys would only find the same.
                         if matches!(failure, Failure::Model(_)) {
-                            queue.retain(|(m, _)| *m != model);
+                            queue.retain(|(m, _, _)| *m != model);
                         }
                         // Once the first was slow, two stay in flight; otherwise one.
                         let fresh = running.is_empty();
@@ -1202,6 +1216,8 @@ impl Asker {
                 keys.retain(|k| k != key);
                 keys.push_front(key.clone());
             }
+            // A key asked again without the search, after a failure with it.
+            let mut plain_for: Option<String> = None;
             while let Some(key) = keys.pop_front() {
                 if started.elapsed() > GIVE_UP {
                     if let Some((_, live)) = warm.take() {
@@ -1215,7 +1231,8 @@ impl Asker {
                     .as_ref()
                     .is_some_and(|(k, live)| *k == key && &live.model == model);
                 let opening = tokio::time::Instant::now();
-                let mut search = speech.search && self.may_search(&key, model);
+                let plain = plain_for.take_if(|k| *k == key).is_some();
+                let mut search = !plain && speech.search && self.may_search(&key, model);
                 let opened = match warm.take_if(|_| ready) {
                     Some((_, live)) => {
                         search = live.search;
@@ -1265,6 +1282,9 @@ impl Asker {
                             }
                         );
                         self.pool.worked(&key, model);
+                        if plain {
+                            self.refuse_search(&key, model);
+                        }
                         if speech.search {
                             *self.searched.lock().unwrap() = Some(search);
                         }
@@ -1279,8 +1299,9 @@ impl Asker {
                     // The speaker could not play it: no other key would change that.
                     Err(Err(why)) => return failed(Why::Speaker(why)),
                     // The same key and model, at once, without the search.
-                    Err(Ok(failure)) if search && search_refused(&failure) => {
-                        self.refuse_search(&key, model, &failure);
+                    Err(Ok(failure)) if search && may_be_the_search(&failure) => {
+                        self.suspect_search(&key, model, &failure);
+                        plain_for = Some(key.clone());
                         keys.push_front(key);
                     }
                     Err(Ok(failure)) => {
@@ -1863,22 +1884,18 @@ mod tests {
     }
 
     #[test]
-    fn search_refusals_are_told_from_other_failures() {
-        assert!(search_refused(&Failure::Model(
+    fn failures_the_search_may_be_behind_are_asked_again_without_it() {
+        let quota = "You exceeded your current quota, please check your plan and billing details.";
+        assert!(may_be_the_search(&gemini::classify_text(quota, "")));
+        assert!(may_be_the_search(&Failure::Model(
             "Search Grounding is not supported".into()
         )));
-        assert!(search_refused(&Failure::Limit {
-            limit: Limit::Day,
-            retry: None,
-            detail: "Quota exceeded for SearchGroundingRequests".into(),
+        assert!(!may_be_the_search(&Failure::Passing("timeout".into())));
+        assert!(!may_be_the_search(&Failure::Refused("blocked".into())));
+        assert!(!may_be_the_search(&Failure::Key {
+            limit: Limit::Invalid,
+            detail: String::new(),
         }));
-        assert!(!search_refused(&Failure::Limit {
-            limit: Limit::Minute,
-            retry: None,
-            detail: "GenerateRequestsPerMinute".into(),
-        }));
-        assert!(!search_refused(&Failure::Passing("timeout".into())));
-        assert!(!search_refused(&Failure::Refused("blocked".into())));
     }
 
     #[test]

@@ -3,11 +3,12 @@
 Telegram and Gemini (REST + Live).
 
 With search on (access.json) the bot sends soundiya the topics Alice keeps without the fresh ones.
-1) A key that refuses Google Search, a Gemini voice: the Live session with the search tool is
-   closed, the same key answers at once without it, and the next question goes without it from
-   the start; the model is not paused.
-2) The same key in Alice's voice: generateContent with the tool is refused, the same model and
-   key answer without it, and Alice reads it out.
+Google words a refused search like any limit ("You exceeded your current quota").
+1) A Gemini voice; a key spent for the day and one that refuses Google Search. Both fail with the
+   search; asked again at once without it, the spent one fails too and is paused, the other
+   answers and is asked without the search from then on; it is not paused.
+2) The key without search in Alice's voice: generateContent with the tool is refused, the same
+   model and key answer without it, and Alice reads it out.
 3) A key with search: "узнай" and a conversation both open Live with the tool and the
    instructions to search; Google's grounding shows in the log.
 Keys and the token do not show in the log.
@@ -20,11 +21,13 @@ BIN, WORK = sys.argv[1], sys.argv[2]
 TOKEN = "123456:AAbbCCddEEffGGhhIIjjKKllMMnnOOpp_-"
 OWNER = 42
 NOSEARCH = "AIzaSyA-nosearchnosearchnosearchnose01"
+SPENT = "AIzaSyC-spentspentspentspentspentspe03"
 GOOD = "AIzaSyB-goodgoodgoodgoodgoodgoodgoo02"
 SOCK = os.path.join(WORK, "s.sock")
 SPEECH = [b"\x01\x02" * 200, b"\x03\x04" * 200]
 KEPT = "таймер,будильник,напомин,что игра,что за песн,какая песн,кто поет,как называется песн,как называется трек"
-REFUSAL = "Search Grounding is not supported."
+REFUSAL = "You exceeded your current quota, please check your plan and billing details."
+SPENT_REASON = "You exceeded your current quota. Quota exceeded for metric: requests per day"
 
 lock = threading.Lock()
 run = {}
@@ -124,8 +127,10 @@ def live(handler, key):
         if "setup" in message:
             session["setup"] = message["setup"]
             time.sleep(0.2)
+            if key == SPENT:
+                ws_send(handler.wfile, 8, struct.pack(">H", 1011) + SPENT_REASON.encode()); return
             if key == NOSEARCH and "tools" in message["setup"]:
-                ws_send(handler.wfile, 8, struct.pack(">H", 1007) + REFUSAL.encode()); return
+                ws_send(handler.wfile, 8, struct.pack(">H", 1011) + REFUSAL.encode()); return
             ws_send(handler.wfile, 2, json.dumps({"setupComplete": {}}).encode())
         elif "clientContent" in message:
             session["turn"] = message["clientContent"]
@@ -160,7 +165,7 @@ class H(BaseHTTPRequestHandler):
             key = self.headers.get("x-goog-api-key", "")
             with lock: run["rest"].append((self.path.split("/")[3].split(":")[0], key, body))
             if key == NOSEARCH and "tools" in body:
-                return self.reply(400, {"error": {"code": 400, "message": REFUSAL, "status": "INVALID_ARGUMENT"}})
+                return self.reply(429, {"error": {"code": 429, "message": REFUSAL, "status": "RESOURCE_EXHAUSTED"}})
             candidate = {"content": {"parts": [{"text": "В Берлине плюс пять."}]}}
             if "tools" in body:
                 candidate["groundingMetadata"] = {"webSearchQueries": ["погода Берлин"]}
@@ -200,22 +205,22 @@ logs = []
 def tools(setup): return (setup or {}).get("tools")
 def told(setup): return json.dumps((setup or {}).get("systemInstruction", {}), ensure_ascii=False)
 
-# 1) No search with this key, a Gemini voice.
-fresh_run([NOSEARCH], {"on": True, "voice": "ru-ru-podcaster-1", "search": True}, [
+# 1) A Gemini voice: a key spent for the day, one without search.
+fresh_run([SPENT, NOSEARCH], {"on": True, "voice": "ru-ru-podcaster-1", "search": True}, [
     (0, {"warm": False, "questions": ["какая погода в Берлине"]}),
     (1, {"warm": False, "questions": ["а завтра?"]}),
 ])
 err, out = bot(2); logs.append(err + out)
 check(run["questions"] and run["questions"][0] == "20000 " + KEPT, f"soundiya keeps only the topics that need no internet ({run['questions'][:1]})")
-sessions = [(s["key"] == NOSEARCH, bool(tools(s["setup"])), s["turn"] is not None) for s in run["live"]]
-check(sessions[:3] == [(True, True, False), (True, False, True), (True, False, True)],
-      f"refused with the search tool, the same key answers without it, then goes without it at once ({sessions})")
+sessions = [("spent" if s["key"] == SPENT else "nosearch", bool(tools(s["setup"])), s["turn"] is not None) for s in run["live"]]
+check(sessions == [("spent", True, False), ("spent", False, False), ("nosearch", True, False), ("nosearch", False, True), ("nosearch", False, True)],
+      f"each key fails with the search and is asked again without it; the spent one is left out, the other goes without it ({sessions})")
 check(tools(run["live"][0]["setup"]) == [{"googleSearch": {}}], "the tool is Google Search")
 check("ищи в Google" in told(run["live"][0]["setup"]), "and Gemini is told to search")
 check(len(run["streams"]) == 2, f"both questions are answered ({len(run['streams'])})")
 limits = open(os.path.join(WORK, "gemini-limits.json")).read() if os.path.exists(os.path.join(WORK, "gemini-limits.json")) else ""
-check("gemini-4-live" not in limits, f"the model is not paused for it ({limits!r})")
-check("no Google Search here, answering without it" in err, "the log says why")
+check(limits.count('"day"') == 1 and SPENT not in limits, f"only the spent key is paused, for the day ({limits!r})")
+check("with Google Search: " + REFUSAL in err and "no Google Search here, asked without it for 6 h" in err, "the log says why")
 
 # 2) The same key in Alice's voice.
 fresh_run([NOSEARCH], {"on": True, "voice": "alice", "search": True}, [
@@ -246,7 +251,7 @@ for f in ("access.json", "gemini-keys.json", "gemini-limits.json"):
     try: os.remove(os.path.join(WORK, f))
     except FileNotFoundError: pass
 everything = "".join(logs)
-for secret in (TOKEN, NOSEARCH, GOOD):
+for secret in (TOKEN, NOSEARCH, GOOD, SPENT):
     check(secret not in everything, f"{secret[:8]}… is not in the log")
 print("--- log"); print(logs[0].strip())
 print("all passed" if not fails else f"{len(fails)} failed"); sys.exit(1 if fails else 0)

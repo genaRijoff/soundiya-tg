@@ -431,13 +431,23 @@ fn read_part(message: &Value) -> Part {
     }
     part.done = content["turnComplete"].as_bool() == Some(true)
         || content["interrupted"].as_bool() == Some(true);
-    part.searched = searched(content)
-        || content["modelTurn"]["parts"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|p| p.get("executableCode").is_some());
+    part.searched = shows_search(message);
     part
+}
+
+/// Does a Live message show a Google Search anywhere in it: grounding metadata, or the
+/// search's code in the model's turn? Where Google puts them is not pinned down; speech is
+/// not looked into.
+fn shows_search(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => map.iter().any(|(name, inner)| {
+            name == "groundingMetadata"
+                || name == "executableCode"
+                || (name != "inlineData" && shows_search(inner))
+        }),
+        Value::Array(items) => items.iter().any(shows_search),
+        _ => false,
+    }
 }
 
 /// An open Live session with one model, voice and set of instructions.
@@ -801,6 +811,10 @@ mod tests {
             json!({"serverContent": {"modelTurn": {"parts": [{"executableCode": {"code": "x"}}]}}});
         assert!(read_part(&code).searched);
         assert!(!read_part(&json!({"serverContent": {"turnComplete": true}})).searched);
+        assert!(read_part(&json!({"groundingMetadata": {}, "serverContent": {}})).searched);
+        let speech =
+            json!({"serverContent": {"modelTurn": {"parts": [{"inlineData": {"data": "AAAA"}}]}}});
+        assert!(!read_part(&speech).searched);
         assert!(searched(&json!({"groundingMetadata": {}})));
         assert!(!searched(&json!({"content": {}})));
     }
