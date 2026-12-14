@@ -33,6 +33,7 @@ struct AskChange {
     on: Option<bool>,
     voice: Option<String>,
     copy: Option<bool>,
+    search: Option<bool>,
 }
 
 /// Applies `change` to `settings` if every part of it is valid; otherwise says what is not
@@ -91,17 +92,22 @@ pub fn apply(settings: &mut Settings, change: &Change) -> Result<(), String> {
         if let Some(copy) = change.copy {
             new.copy = copy;
         }
+        if let Some(search) = change.search {
+            new.search = search;
+        }
     }
     *settings = new;
     Ok(())
 }
 
-/// The Gemini keys as the page sees them: how many, how many resting at a limit. Never the
-/// keys themselves, not even masked: the panel speaks plain HTTP.
+/// The Gemini keys as the page sees them: how many, how many resting at a limit, whether
+/// Google Search worked with them at the last answer that wanted it. Never the keys
+/// themselves, not even masked: the panel speaks plain HTTP.
 pub struct Keys {
     pub count: usize,
     pub paused: usize,
     pub error: Option<String>,
+    pub search: Option<bool>,
 }
 
 /// The settings, the choices for each, what the agent is told, and the keys' state.
@@ -124,6 +130,7 @@ pub fn view(settings: &Settings, keys: &Keys) -> Value {
             "on": settings.on,
             "voice": settings.voice,
             "copy": settings.copy,
+            "search": settings.search,
         },
         "choices": {
             "characters": ask::CHARACTERS.iter().map(|c| json!({
@@ -136,7 +143,7 @@ pub fn view(settings: &Settings, keys: &Keys) -> Value {
             "minutes": ask::TALK_MINUTES,
             "max_rules": ask::MAX_RULES_CHARS,
         },
-        "keys": {"count": keys.count, "paused": keys.paused, "error": keys.error},
+        "keys": {"count": keys.count, "paused": keys.paused, "error": keys.error, "search": keys.search},
     })
 }
 
@@ -156,11 +163,11 @@ mod tests {
             &change(
                 r#"{"talk": {"on": true, "name": "вика", "she": true, "voice": "Kore", "character": "calm",
                     "child_age": 5, "minutes": 60, "rules": "  Ребёнка зовут Олег.\n\n\u0007 "},
-                    "ask": {"on": true, "voice": "alice", "copy": true}}"#,
+                    "ask": {"on": true, "voice": "alice", "copy": true, "search": true}}"#,
             ),
         )
         .unwrap();
-        assert!(settings.talk && settings.she && settings.on && settings.copy);
+        assert!(settings.talk && settings.she && settings.on && settings.copy && settings.search);
         assert_eq!(settings.name, "Вика");
         assert_eq!((settings.talk_voice.as_str(), settings.character.as_str()), ("Kore", "calm"));
         assert_eq!((settings.child_age, settings.talk_minutes), (5, 60));
@@ -203,13 +210,22 @@ mod tests {
             she: true,
             ..Settings::default()
         };
-        let keys = Keys { count: 3, paused: 1, error: None };
+        let keys = Keys {
+            count: 3,
+            paused: 1,
+            error: None,
+            search: Some(false),
+        };
         let view = view(&settings, &keys);
         assert_eq!(view["talk"]["called"], "Вику");
         assert!(view["talk"]["prompt"].as_str().unwrap().contains("в женском роде"));
         assert_eq!(view["choices"]["characters"][0]["she"], "Добрая подруга");
         assert_eq!(view["choices"]["ages"][0], 3);
-        assert_eq!(view["keys"], json!({"count": 3, "paused": 1, "error": null}));
+        assert_eq!(
+            view["keys"],
+            json!({"count": 3, "paused": 1, "error": null, "search": false})
+        );
+        assert_eq!(view["ask"]["search"], false);
         assert!(!view.to_string().contains("AIza"));
     }
 }

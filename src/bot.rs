@@ -272,6 +272,7 @@ impl Bot {
             count: keys.len(),
             paused: keys.iter().filter(|k| k.paused.is_some()).count(),
             error,
+            search: self.ask.search_works(),
         }
     }
 
@@ -1106,7 +1107,7 @@ impl Bot {
                              /askskip * — список soundiya: погода, курсы, пробки, новости, таймеры, \
                              будильники, напоминания, что играет\n/askskip - — всё в Gemini";
         let Some(skip) = crate::ask::parse_skip(argument) else {
-            let now = match self.ask_settings().skip {
+            let now = match self.ask_settings().alice_topics() {
                 None => "как задано в soundiya".to_owned(),
                 Some(list) if list.is_empty() => "никакие — всё уходит в Gemini".to_owned(),
                 Some(list) => list.join(", "),

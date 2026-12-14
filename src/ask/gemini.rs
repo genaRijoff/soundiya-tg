@@ -237,18 +237,33 @@ fn contents(history: &[Turn], question: &str) -> Vec<Value> {
     turns
 }
 
-/// The `generateContent` request for a short text answer.
-fn text_request(model: &str, system: &str, history: &[Turn], question: &str) -> Value {
+/// Google Search as a tool the model may use; Google runs the search itself.
+fn search_tools() -> Value {
+    json!([{"googleSearch": {}}])
+}
+
+/// The `generateContent` request for a short text answer; `search`: Google Search is allowed.
+fn text_request(
+    model: &str,
+    system: &str,
+    history: &[Turn],
+    question: &str,
+    search: bool,
+) -> Value {
     let mut config = json!({"maxOutputTokens": 400});
     // Little thinking for a quick answer; 3.8 Flash takes low, medium or high.
     if model.starts_with("gemini-3.8-flash") {
         config["thinkingConfig"] = json!({"thinkingLevel": "low"});
     }
-    json!({
+    let mut request = json!({
         "systemInstruction": {"parts": [{"text": system}]},
         "contents": contents(history, question),
         "generationConfig": config,
-    })
+    });
+    if search {
+        request["tools"] = search_tools();
+    }
+    request
 }
 
 /// The answer's text from a `generateContent` reply.
@@ -281,7 +296,8 @@ fn text_of(reply: &Value) -> Result<String, Failure> {
     Ok(text)
 }
 
-/// A short text answer from `model`.
+/// A short text answer from `model`; `search`: it may search Google.
+#[allow(clippy::too_many_arguments)]
 pub async fn text(
     http: &reqwest::Client,
     api: &str,
@@ -290,6 +306,7 @@ pub async fn text(
     system: &str,
     history: &[Turn],
     question: &str,
+    search: bool,
 ) -> Result<String, Failure> {
     let url = format!(
         "{}/v1beta/models/{model}:generateContent",
@@ -299,7 +316,7 @@ pub async fn text(
         let response = http
             .post(&url)
             .header("x-goog-api-key", key)
-            .json(&text_request(model, system, history, question))
+            .json(&text_request(model, system, history, question, search))
             .send()
             .await
             .map_err(|e| Failure::Passing(short(&e.to_string(), key)))?;
@@ -313,6 +330,9 @@ pub async fn text(
         }
         let reply: Value =
             serde_json::from_str(&body).map_err(|e| Failure::Passing(format!("reply: {e}")))?;
+        if searched(&reply["candidates"][0]) {
+            eprintln!("ask: {model} searched Google");
+        }
         text_of(&reply)
     };
     tokio::time::timeout(TEXT_TIMEOUT, exchange)
@@ -348,20 +368,30 @@ pub fn knows_library_voices(model: &str) -> bool {
     model.starts_with("gemini-4")
 }
 
-/// The `setup` message of a Live session: speech only, the voice, the instructions, and the
-/// transcript of what is said (for the copy in Telegram and for the next question's context).
-fn live_setup(model: &str, voice: &str, system: &str) -> Value {
+/// Did Google Search run for this answer? Its results come with grounding metadata.
+fn searched(content: &Value) -> bool {
+    content["groundingMetadata"].is_object()
+}
+
+/// The `setup` message of a Live session: speech only, the voice, the instructions, the
+/// transcript of what is said (for the copy in Telegram and for the next question's context),
+/// and Google Search when `search`.
+fn live_setup(model: &str, voice: &str, system: &str, search: bool) -> Value {
     let mut speech = json!({"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}});
     // Without a language Gemini 4 conditions its voices on American English.
     if knows_library_voices(model) {
         speech["languageCode"] = json!("ru-RU");
     }
-    json!({"setup": {
+    let mut setup = json!({"setup": {
         "model": format!("models/{model}"),
         "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": speech},
         "systemInstruction": {"parts": [{"text": system}]},
         "outputAudioTranscription": {},
-    }})
+    }});
+    if search {
+        setup["setup"]["tools"] = search_tools();
+    }
+    setup
 }
 
 /// What one server message of a Live session carries.
@@ -371,6 +401,8 @@ struct Part {
     speech: Vec<Vec<u8>>,
     words: String,
     done: bool,
+    /// Google Search ran: grounding metadata, or the search's code in the model's turn.
+    searched: bool,
 }
 
 fn read_part(message: &Value) -> Part {
@@ -399,6 +431,12 @@ fn read_part(message: &Value) -> Part {
     }
     part.done = content["turnComplete"].as_bool() == Some(true)
         || content["interrupted"].as_bool() == Some(true);
+    part.searched = searched(content)
+        || content["modelTurn"]["parts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|p| p.get("executableCode").is_some());
     part
 }
 
@@ -407,6 +445,8 @@ pub struct Live {
     socket: WebSocketStream<reqwest::Upgraded>,
     key: String,
     pub model: String,
+    /// Opened with Google Search.
+    pub search: bool,
 }
 
 impl Live {
@@ -419,10 +459,11 @@ impl Live {
         model: &str,
         voice: &str,
         system: &str,
+        search: bool,
     ) -> Result<Live, Failure> {
         tokio::time::timeout(
             OPEN_TIMEOUT,
-            Self::open_now(http, live, key, model, voice, system),
+            Self::open_now(http, live, key, model, voice, system, search),
         )
         .await
         .map_err(|_| Failure::Passing("Live: no setup in time".into()))?
@@ -435,6 +476,7 @@ impl Live {
         model: &str,
         voice: &str,
         system: &str,
+        search: bool,
     ) -> Result<Live, Failure> {
         let base = live
             .trim_end_matches('/')
@@ -478,8 +520,9 @@ impl Live {
             socket,
             key: key.to_owned(),
             model: model.to_owned(),
+            search,
         };
-        live.send(&live_setup(model, voice, system)).await?;
+        live.send(&live_setup(model, voice, system, search)).await?;
         loop {
             let part = live.next(OPEN_TIMEOUT).await?;
             if part.setup_done {
@@ -573,6 +616,10 @@ impl Live {
                 }
             }
             answer.words.push_str(&part.words);
+            if part.searched && !answer.searched {
+                answer.searched = true;
+                eprintln!("ask: {} searched Google", self.model);
+            }
             if part.done {
                 if answer.bytes == 0 {
                     return Err(Failure::Passing("Live: an answer without speech".into()));
@@ -598,6 +645,8 @@ pub struct Answer {
     pub cut: bool,
     /// When the first speech arrived.
     pub first: Option<tokio::time::Instant>,
+    /// Google Search ran for it.
+    pub searched: bool,
 }
 
 #[cfg(test)]
@@ -726,12 +775,49 @@ mod tests {
     }
 
     #[test]
+    fn google_search_is_asked_for_only_when_allowed() {
+        assert!(
+            text_request("gemini-3.8-flash", "", &[], "?", false)
+                .get("tools")
+                .is_none()
+        );
+        assert_eq!(
+            text_request("gemini-3.8-flash", "", &[], "?", true)["tools"],
+            json!([{"googleSearch": {}}])
+        );
+        assert!(
+            live_setup("gemini-4-live", "Kore", "", false)["setup"]
+                .get("tools")
+                .is_none()
+        );
+        assert_eq!(
+            live_setup("gemini-4-live", "Kore", "", true)["setup"]["tools"],
+            json!([{"googleSearch": {}}])
+        );
+        let grounded =
+            json!({"serverContent": {"groundingMetadata": {"webSearchQueries": ["погода"]}}});
+        assert!(read_part(&grounded).searched);
+        let code =
+            json!({"serverContent": {"modelTurn": {"parts": [{"executableCode": {"code": "x"}}]}}});
+        assert!(read_part(&code).searched);
+        assert!(!read_part(&json!({"serverContent": {"turnComplete": true}})).searched);
+        assert!(searched(&json!({"groundingMetadata": {}})));
+        assert!(!searched(&json!({"content": {}})));
+    }
+
+    #[test]
     fn requests_carry_history_voice_and_little_thinking() {
         let history = [Turn {
             question: "сколько до Луны".into(),
             answer: "Около трёх дней.".into(),
         }];
-        let body = text_request("gemini-3.8-flash", "коротко", &history, "а на ракете?");
+        let body = text_request(
+            "gemini-3.8-flash",
+            "коротко",
+            &history,
+            "а на ракете?",
+            false,
+        );
         assert_eq!(body["contents"].as_array().unwrap().len(), 3);
         assert_eq!(body["contents"][1]["role"], "model");
         assert_eq!(body["contents"][2]["parts"][0]["text"], "а на ракете?");
@@ -740,11 +826,11 @@ mod tests {
             "low"
         );
         assert!(
-            text_request("gemini-3.5-flash-lite", "", &[], "?")["generationConfig"]
+            text_request("gemini-3.5-flash-lite", "", &[], "?", false)["generationConfig"]
                 .get("thinkingConfig")
                 .is_none()
         );
-        let setup = live_setup("gemini-4-live", "ru-ru-podcaster-1", "коротко");
+        let setup = live_setup("gemini-4-live", "ru-ru-podcaster-1", "коротко", false);
         assert_eq!(setup["setup"]["model"], "models/gemini-4-live");
         assert_eq!(
             setup["setup"]["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]
@@ -756,7 +842,7 @@ mod tests {
             "ru-RU"
         );
         assert!(
-            live_setup("gemini-3.8-live", "Kore", "")["setup"]["generationConfig"]["speechConfig"]
+            live_setup("gemini-3.8-live", "Kore", "", false)["setup"]["generationConfig"]["speechConfig"]
                 .get("languageCode")
                 .is_none()
         );
