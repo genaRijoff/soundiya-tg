@@ -129,9 +129,6 @@ input::placeholder { color: var(--fg3); }
   width: 100%; text-align: left; font-weight: 600; transition: background-color .14s var(--ease), color .14s var(--ease); }
 .nav a:hover, .navbtn:hover { background: var(--card); color: var(--fg); }
 .nav a.on { background: var(--acc-soft); color: var(--acc-ink); }
-.navt { display: grid; min-width: 0; line-height: 17px; }
-.navt small { color: var(--fg3); font-size: 11.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.nav a.on .navt small { color: var(--acc-ink); opacity: .7; }
 .side-h { color: var(--fg3); font-size: 11px; line-height: 16px; letter-spacing: .08em; text-transform: uppercase; margin: 18px 12px 6px; font-weight: 700; }
 .view { padding: 32px 40px 48px; width: 100%; max-width: 1240px; margin: 0 auto; min-width: 0; }
 .page { display: none; }
@@ -200,8 +197,7 @@ input::placeholder { color: var(--fg3); }
 .notice p { margin: 0 0 10px; }
 /* ---------- the Jarvis-style home: tiles with graphs, the chat, state, player, volume ---------- */
 .eqs { width: 12px; height: 12px; color: var(--acc); flex: none; margin-left: auto; }
-.gdot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); margin-left: auto; flex: none; }
-.gdot[hidden], .eqs[hidden] { display: none; }
+.eqs[hidden] { display: none; }
 .jt .tile { position: relative; overflow: hidden; padding-bottom: 30px; }
 .spark { position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: 30px; }
 .spark polygon { fill: var(--acc); opacity: .12; }
@@ -255,7 +251,6 @@ input::placeholder { color: var(--fg3); }
 .hvol-n { min-width: 54px; } .hvol-n b { display: block; font-size: 36px; line-height: 38px; } .hvol-n small { color: var(--fg3); font-size: 12px; }
 .hvol input[type=range] { flex: 1; min-width: 0; accent-color: var(--acc); }
 .moremenu { display: none; }
-.navcnt { margin-left: auto; color: var(--fg3); font-size: 11.5px; font-weight: 600; }
 .keyscard { margin-top: 16px; }
 .keys { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 6px; }
 .keys li { display: flex; align-items: center; gap: 12px; padding: 8px 10px 8px 12px; border-radius: 10px; background: var(--bg0); border: 1px solid var(--line); min-width: 0; }

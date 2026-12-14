@@ -71,9 +71,7 @@
       <a href="#home" data-view="home"><svg class="ic"><use href="#i-home"/></svg>Главная</a>
       <a href="#player" data-view="player"><svg class="ic"><use href="#i-music"/></svg>Плеер<svg class="eqs" id="naveq" hidden><use href="#i-eq"/></svg></a>
       <div class="side-h">Ассистент</div>
-      <a href="#talk" data-view="talk"><svg class="ic"><use href="#i-user"/></svg><span class="navt"><span id="navname">Витя</span><small id="navtalk">разговор</small></span><i class="gdot" id="navtalkdot" hidden></i></a>
-      <a href="#ask" data-view="ask"><svg class="ic"><use href="#i-ask"/></svg>«Алиса, узнай»<i class="gdot" id="navaskdot" hidden></i></a>
-      <a href="#keys" data-view="keys"><svg class="ic"><use href="#i-key"/></svg>Ключи Gemini<small class="navcnt" id="navkeys"></small></a>
+      <a href="#assistant" data-view="assistant"><svg class="ic"><use href="#i-spark"/></svg>Gemini</a>
       <div class="side-h">Колонка</div>
       <a href="#station" data-view="station"><svg class="ic"><use href="#i-speaker"/></svg>Колонка</a>
       <a href="#connections" data-view="connections"><svg class="ic"><use href="#i-plug"/></svg>Подключения</a>
@@ -131,11 +129,11 @@
     </section>
 
     <section class="page" id="page-player">
+      <header class="ph">
+        <div class="ph-t"><h1>Плеер</h1></div>
+      </header>
       <div class="home">
         <div class="browse">
-          <header class="ph">
-            <div class="ph-t"><h1>Плеер</h1></div>
-          </header>
           <nav class="srcswitch" id="srcswitch" aria-label="Источник">
             <button type="button" data-src="sc"><svg class="ic"><use href="#i-cloud"/></svg>SoundCloud</button>
             <button type="button" data-src="yt"><svg class="ic"><use href="#i-yt"/></svg>YouTube</button>
@@ -270,7 +268,7 @@
     </section>
 
     <section class="page" id="page-assistant">
-      <header class="ph"><div class="ph-t"><h1>Ассистент</h1><p class="sub" id="gsub">Разговор и «Алиса, узнай»</p></div></header>
+      <header class="ph"><div class="ph-t"><h1>Gemini</h1><p class="sub" id="gsub">Разговор и «Алиса, узнай»</p></div></header>
       <div class="msg" id="gload"></div>
       <form id="gform" autocomplete="off" hidden>
         <section class="card" id="talkcard">
@@ -374,7 +372,7 @@
         </section>
         <section class="card conn">
           <div class="conn-h"><span class="badge"><svg class="ic"><use href="#i-spark"/></svg></span><b>Gemini</b></div>
-          <p>Ключи — в разделе «Ассистент»: <a href="#keys">Ключи Gemini</a>, или в Telegram: /admin → «узнай».</p>
+          <p>Ключи — в разделе «Gemini»: <a href="#keys">Ключи Gemini</a>, или в Telegram: /admin → «узнай».</p>
           <span class="state" id="c-keys">–</span>
         </section>
         <section class="card conn">
@@ -403,7 +401,7 @@
   <nav class="tabs" aria-label="Разделы">
     <a href="#home" data-tab="home"><svg class="ic"><use href="#i-home"/></svg><span>Главная</span></a>
     <a href="#player" data-tab="player"><svg class="ic"><use href="#i-music"/></svg><span>Плеер</span></a>
-    <a href="#talk" data-tab="assistant"><svg class="ic"><use href="#i-user"/></svg><span>Ассистент</span></a>
+    <a href="#assistant" data-tab="assistant"><svg class="ic"><use href="#i-spark"/></svg><span>Gemini</span></a>
     <a href="#station" data-tab="station connections"><svg class="ic"><use href="#i-speaker"/></svg><span>Колонка</span></a>
     <button type="button" id="morebtn" aria-expanded="false"><svg class="ic"><use href="#i-more"/></svg><span>Ещё</span></button>
   </nav>

@@ -17,7 +17,7 @@ const SHOWN = 5;          // rows of a list before «Показать все»
 const RECENT = 6;         // searches kept per source
 const SOURCES = { soundcloud: 'SoundCloud', youtube: 'YouTube' };
 const VIEWS = ['home', 'player', 'assistant', 'station', 'connections'];
-// Parts of the assistant's page, each with its own link: the card it scrolls to.
+// Parts of the assistant's page that links on other pages point at: the card it scrolls to.
 const PARTS = { talk: 'talkcard', ask: 'askcard', keys: 'keyscard' };
 // Pages with the settings' save bar: no mini player over it.
 const FORMS = ['assistant'];
@@ -115,14 +115,14 @@ document.querySelectorAll('.logout').forEach(b => b.addEventListener('click', as
 function go(name) {
   // Older links: the music pages are the player now, Gemini is the conversation.
   if (name === 'soundcloud' || name === 'youtube' || name === 'music') { setSource(name === 'youtube' ? 'yt' : stored('source', 'sc')); name = 'player'; }
-  if (name === 'gemini' || name === 'assistant') name = 'talk';
+  if (name === 'gemini') name = 'assistant';
   const part = PARTS[name];
   view = part ? 'assistant' : VIEWS.includes(name) ? name : 'home';
   const mark = (a, on) => {
     a.classList.toggle('on', on);
     if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   };
-  document.querySelectorAll('[data-view]').forEach(a => mark(a, a.dataset.view === (part ? name : view)));
+  document.querySelectorAll('[data-view]').forEach(a => mark(a, a.dataset.view === view));
   document.querySelectorAll('[data-tab]').forEach(a => mark(a, a.dataset.tab.split(' ').includes(view)));
   document.querySelectorAll('.page').forEach(p => p.classList.toggle('on', p.id === 'page-' + view));
   closeSheet();
@@ -919,13 +919,8 @@ function applySettings(r) {
   renderSettings();
   const k = r.keys;
   const keys = k.count ? 'ключей: ' + k.count + (k.paused ? ' (на паузе: ' + k.paused + ')' : '') : 'ключей нет';
-  setState($('c-keys'), k.count ? keys : 'ключей нет: добавь в «Ассистенте»', k.count ? (k.paused < k.count ? true : false) : false);
+  setState($('c-keys'), k.count ? keys : 'ключей нет: добавь в «Gemini»', k.count ? (k.paused < k.count ? true : false) : false);
   $('gsub').textContent = 'Разговор и «Алиса, узнай» · ' + keys;
-  $('navname').textContent = r.talk.name;
-  $('navtalk').textContent = r.talk.on ? 'разговор включён' : 'разговор выключен';
-  $('navtalkdot').hidden = !r.talk.on;
-  $('navaskdot').hidden = !r.ask.on;
-  $('navkeys').textContent = k.count ? String(k.count) : '';
   $('chatsub').textContent = chatSub();
   renderHomeState();
 }
