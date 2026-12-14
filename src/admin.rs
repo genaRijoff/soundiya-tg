@@ -60,7 +60,8 @@ pub fn home(access: &Access, mode: VoiceFrom, panel: Option<(String, String)>) -
          🔊 Громкость голосовых: {volume} % от автоуровня\n\
          🗣 «Алиса, передай …»: {}\n\
          🧠 «Алиса, узнай …»: {}\n\
-         🌐 Веб-панель: {panel_text}",
+         🌐 Веб-панель: {panel_text}\n\
+         🕐 Время: {}",
         access.listeners.len(),
         mode_text(mode),
         if access.speaker_messages() {
@@ -68,7 +69,8 @@ pub fn home(access: &Access, mode: VoiceFrom, panel: Option<(String, String)>) -
         } else {
             "выключено"
         },
-        ask_state(&access.ask())
+        ask_state(&access.ask()),
+        time_state(access.tz.as_deref(), clock::now())
     );
     let keyboard = json!({"inline_keyboard": [
         [button(&format!("👥 Слушатели ({})", access.listeners.len()), "x:list")],
@@ -102,9 +104,66 @@ pub fn home(access: &Access, mode: VoiceFrom, panel: Option<(String, String)>) -
         )]));
     }
     if let Some(rows) = keyboard["inline_keyboard"].as_array_mut() {
+        rows.push(json!([button("🕐 Часовой пояс ▸", "x:tz")]));
         rows.push(json!([button("🔄 Обновления", "x:upd")]));
     }
     (text, keyboard)
+}
+
+/// "11:42, Берлин, Париж, Варшава (UTC+1)" at `now`; the speaker's own clock when no zone
+/// is chosen.
+fn time_state(zone: Option<&str>, now: u64) -> String {
+    match zone.and_then(clock::zone) {
+        Some(zone) => {
+            let offset = zone.offset_at(now);
+            format!(
+                "{}, {} ({})",
+                clock::local_clock(now, offset),
+                zone.name,
+                clock::utc_label(offset)
+            )
+        }
+        None => {
+            let offset = clock::station_offset();
+            format!(
+                "{}, как на часах колонки ({})",
+                clock::local_clock(now, offset),
+                clock::utc_label(offset)
+            )
+        }
+    }
+}
+
+/// The time zones to choose from; `zone`: the chosen one.
+pub fn zones_menu(zone: Option<&str>, now: u64) -> (String, Value) {
+    let text = format!(
+        "🕐 <b>Часовой пояс</b>\n\n\
+         Сейчас: {}\n\n\
+         По нему бот называет время пауз ключей Gemini, а Gemini знает, который час и какой \
+         сегодня день. Летнее время переводится само.",
+        time_state(zone, now)
+    );
+    let chosen = zone.and_then(clock::zone).map(|z| z.id);
+    let mut rows: Vec<Value> = clock::ZONES
+        .iter()
+        .map(|z| {
+            let mark = if chosen == Some(z.id) { "✅ " } else { "" };
+            json!([button(
+                &format!("{mark}{} · {}", z.name, clock::utc_label(z.offset_at(now))),
+                &format!("x:tzs:{}", z.id)
+            )])
+        })
+        .collect();
+    let station = clock::utc_label(clock::station_offset());
+    rows.push(json!([button(
+        &format!(
+            "{}Как на часах колонки · {station}",
+            if chosen.is_none() { "✅ " } else { "" }
+        ),
+        "x:tzs:-"
+    )]));
+    rows.push(json!([button("← Назад", "x:home")]));
+    (text, json!({"inline_keyboard": rows}))
 }
 
 /// The speaker's YouTube sign-in, as soundiya tells it (`YTAUTH`).
@@ -956,6 +1015,37 @@ mod tests {
     }
 
     #[test]
+    fn the_time_zone_is_chosen_from_the_list() {
+        // 2026-12-14 10:40 UTC.
+        let now = 1_797_206_400 + 10 * 3600 + 40 * 60;
+        assert_eq!(
+            time_state(Some("berlin"), now),
+            "11:40, Берлин, Париж, Варшава (UTC+1)"
+        );
+        // An unknown zone is the speaker's own clock.
+        assert!(time_state(Some("../x"), now).contains("как на часах колонки"));
+        let (text, keyboard) = zones_menu(Some("berlin"), now);
+        assert!(text.contains("Сейчас: 11:40, Берлин"));
+        let data = datas(&keyboard);
+        assert_eq!(data.len(), clock::ZONES.len() + 2);
+        assert_eq!(
+            (data[1].as_str(), data[data.len() - 2].as_str()),
+            ("x:tzs:berlin", "x:tzs:-")
+        );
+        assert_eq!(data.last().unwrap(), "x:home");
+        let labels = keyboard["inline_keyboard"].to_string();
+        assert!(labels.contains("✅ Берлин, Париж, Варшава · UTC+1"));
+        assert!(labels.contains("Москва, Минск, Стамбул · UTC+3"));
+        assert!(data.iter().all(|d| d.len() <= 64));
+        let (_, keyboard) = zones_menu(None, now);
+        assert!(
+            keyboard["inline_keyboard"]
+                .to_string()
+                .contains("✅ Как на часах колонки")
+        );
+    }
+
+    #[test]
     fn views_link_to_each_other() {
         let a = access();
         let (text, keyboard) = home(&a, VoiceFrom::Owners, None);
@@ -964,16 +1054,20 @@ mod tests {
             datas(&keyboard),
             [
                 "x:list", "x:vm", "x:vv:-", "x:home", "x:vv:+", "x:sm", "x:ai", "x:yt", "x:pn",
-                "x:upd"
+                "x:tz", "x:upd"
             ]
         );
+        assert!(text.contains("🕐 Время: ") && text.contains("как на часах колонки"));
         assert!(text.contains("передай …»: выключено"));
         assert!(text.contains("узнай …»: выключено"));
         assert!(text.contains("Веб-панель: выключена"));
         let panel = Some(("http://192.168.1.5:8765".to_owned(), "123456".to_owned()));
         let (text, keyboard) = home(&a, VoiceFrom::Owners, panel);
         assert!(text.contains("http://192.168.1.5:8765 · PIN <tg-spoiler>123456</tg-spoiler>"));
-        assert_eq!(datas(&keyboard)[7..], ["x:yt", "x:pn", "x:pin", "x:upd"]);
+        assert_eq!(
+            datas(&keyboard)[7..],
+            ["x:yt", "x:pn", "x:pin", "x:tz", "x:upd"]
+        );
 
         let (text, keyboard) = list(&a, &[42], VoiceFrom::Owners);
         assert!(text.contains("<code>42</code>"));

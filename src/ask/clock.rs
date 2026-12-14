@@ -1,5 +1,6 @@
 //! Dates without a time-zone library: Gemini's daily limits reset at midnight Pacific time,
-//! and the model is told the speaker's local date and time with each question.
+//! and the model is told the speaker's local date and time with each question. The speaker's
+//! own clock often runs in UTC, so the owner may choose a time zone (`ZONES`).
 use std::{
     sync::Mutex,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -77,9 +78,130 @@ pub fn next_pacific_midnight(t: u64) -> u64 {
     reset as u64
 }
 
-/// The speaker's UTC offset in seconds, from `date +%z` (busybox has it), asked at most once
-/// an hour; UTC when it cannot be read.
+/// The last Sunday of a month with 31 days.
+fn last_sunday(year: i64, month: i64) -> i64 {
+    let last = days_from_civil(year, month, 31);
+    last - (weekday(last) + 1) % 7
+}
+
+/// The EU's summer time at `t`: from the last Sunday of March to the last Sunday of October,
+/// both at 1:00 UTC (Ukraine keeps the same dates).
+fn eu_summer(t: i64) -> bool {
+    let (year, _, _) = civil_from_days(t.div_euclid(DAY));
+    let start = last_sunday(year, 3) * DAY + 3600;
+    let end = last_sunday(year, 10) * DAY + 3600;
+    (start..end).contains(&t)
+}
+
+/// A time zone the owner may choose: its standard UTC offset, and whether it keeps the EU's
+/// summer time.
+pub struct Zone {
+    pub id: &'static str,
+    pub name: &'static str,
+    offset: i64,
+    summer: bool,
+}
+
+pub const ZONES: &[Zone] = &[
+    Zone {
+        id: "london",
+        name: "Лондон, Лиссабон",
+        offset: 0,
+        summer: true,
+    },
+    Zone {
+        id: "berlin",
+        name: "Берлин, Париж, Варшава",
+        offset: 3600,
+        summer: true,
+    },
+    Zone {
+        id: "kyiv",
+        name: "Киев, Рига, Хельсинки",
+        offset: 7200,
+        summer: true,
+    },
+    Zone {
+        id: "moscow",
+        name: "Москва, Минск, Стамбул",
+        offset: 10_800,
+        summer: false,
+    },
+    Zone {
+        id: "samara",
+        name: "Самара, Тбилиси, Дубай",
+        offset: 14_400,
+        summer: false,
+    },
+    Zone {
+        id: "yekaterinburg",
+        name: "Екатеринбург, Ташкент",
+        offset: 18_000,
+        summer: false,
+    },
+    Zone {
+        id: "novosibirsk",
+        name: "Новосибирск, Красноярск",
+        offset: 25_200,
+        summer: false,
+    },
+    Zone {
+        id: "utc",
+        name: "UTC",
+        offset: 0,
+        summer: false,
+    },
+];
+
+impl Zone {
+    /// The UTC offset at `t`, seconds.
+    pub fn offset_at(&self, t: u64) -> i64 {
+        let summer = self.summer && eu_summer(t as i64);
+        self.offset + i64::from(summer) * 3600
+    }
+}
+
+pub fn zone(id: &str) -> Option<&'static Zone> {
+    ZONES.iter().find(|z| z.id == id)
+}
+
+/// The zone the owner chose; the speaker's own clock when none.
+static CHOSEN: Mutex<Option<&'static Zone>> = Mutex::new(None);
+
+/// Takes the owner's choice (`access.json`); an unknown or missing id is the speaker's clock.
+pub fn set_zone(id: Option<&str>) {
+    *CHOSEN.lock().unwrap() = id.and_then(zone);
+}
+
+pub fn chosen_zone() -> Option<&'static Zone> {
+    *CHOSEN.lock().unwrap()
+}
+
+/// "UTC+1", "UTC−3", "UTC+5:30", "UTC".
+pub fn utc_label(offset: i64) -> String {
+    if offset == 0 {
+        return "UTC".into();
+    }
+    let sign = if offset < 0 { '−' } else { '+' };
+    let (hours, minutes) = (offset.abs() / 3600, offset.abs() % 3600 / 60);
+    if minutes == 0 {
+        format!("UTC{sign}{hours}")
+    } else {
+        format!("UTC{sign}{hours}:{minutes:02}")
+    }
+}
+
+/// The owner's UTC offset in seconds: the chosen zone's, or the speaker's own clock's.
 pub fn local_offset() -> i64 {
+    match chosen_zone() {
+        Some(zone) => zone.offset_at(now()),
+        None => station_offset(),
+    }
+}
+
+/// The speaker's own UTC offset in seconds, from `date +%z` (busybox has it), asked at most
+/// once an hour; UTC when it cannot be read.
+pub fn station_offset() -> i64 {
     static CACHE: Mutex<Option<(Instant, i64)>> = Mutex::new(None);
     let mut cache = CACHE.lock().unwrap();
     if let Some((at, offset)) = *cache
@@ -162,6 +284,39 @@ mod tests {
 
     fn utc(year: i64, month: i64, day: i64, hour: i64, minute: i64) -> u64 {
         (days_from_civil(year, month, day) * DAY + hour * 3600 + minute * 60) as u64
+    }
+
+    #[test]
+    fn zones_keep_the_eu_summer_time() {
+        // 2026: from 29 March 1:00 UTC to 25 October 1:00 UTC.
+        assert_eq!(last_sunday(2026, 3), days_from_civil(2026, 3, 29));
+        assert_eq!(last_sunday(2026, 10), days_from_civil(2026, 10, 25));
+        // A month that ends on a Sunday.
+        assert_eq!(last_sunday(2026, 5), days_from_civil(2026, 5, 31));
+        let berlin = zone("berlin").unwrap();
+        assert_eq!(berlin.offset_at(utc(2026, 12, 14, 10, 40)), 3600);
+        assert_eq!(local_clock(utc(2026, 12, 14, 10, 40), 3600), "11:40");
+        assert_eq!(berlin.offset_at(utc(2026, 3, 29, 0, 59)), 3600);
+        assert_eq!(berlin.offset_at(utc(2026, 3, 29, 1, 0)), 7200);
+        assert_eq!(berlin.offset_at(utc(2026, 10, 25, 0, 59)), 7200);
+        assert_eq!(berlin.offset_at(utc(2026, 10, 25, 1, 0)), 3600);
+        assert_eq!(
+            zone("kyiv").unwrap().offset_at(utc(2026, 7, 1, 12, 0)),
+            3 * 3600
+        );
+        assert_eq!(
+            zone("moscow").unwrap().offset_at(utc(2026, 7, 1, 12, 0)),
+            3 * 3600
+        );
+        assert_eq!(zone("london").unwrap().offset_at(utc(2026, 1, 1, 12, 0)), 0);
+        assert!(zone("../etc").is_none() && zone("").is_none());
+        assert_eq!(
+            (utc_label(0), utc_label(3600), utc_label(-3 * 3600)),
+            ("UTC".into(), "UTC+1".into(), "UTC−3".into())
+        );
+        assert_eq!(utc_label(19_800), "UTC+5:30");
+        let ids: std::collections::HashSet<_> = ZONES.iter().map(|z| z.id).collect();
+        assert_eq!(ids.len(), ZONES.len());
     }
 
     #[test]

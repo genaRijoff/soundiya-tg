@@ -122,7 +122,7 @@ function go(name) {
   closeSheet();
   renderMini();
   refreshStation();
-  if (view === 'station') { refreshYouTube(); loadSettings(); }
+  if (view === 'station') { refreshYouTube(); loadSettings(); loadZone(); }
   if (view === 'gemini') loadSettings();
   window.scrollTo({ top: 0 });
 }
@@ -445,6 +445,23 @@ function renderHomeStatus() {
   el.querySelector('span').textContent = text + ' ›';
   el.querySelector('.dot').classList.toggle('off', bad);
 }
+// ---- time zone ----
+function renderZone(z) {
+  $('tzsel').replaceChildren(...z.zones.map(o => option(o.id, o.name + ' · ' + o.utc, o.id === z.zone)),
+    option('', 'Как на часах колонки · ' + z.station, !z.zone));
+  $('tznow').textContent = 'Сейчас у бота: ' + z.now + '. По этому времени бот называет паузы ключей Gemini, а Gemini знает, который час. Летнее время переводится само.';
+}
+async function loadZone() {
+  const z = await api('/api/zone');
+  if (!z.error) renderZone(z);
+}
+$('tzsel').addEventListener('change', async () => {
+  busy($('tzmsg'), 'Сохраняю…');
+  const z = await api('/api/zone', { zone: $('tzsel').value || null });
+  if (z.error) { show($('tzmsg'), z.error, true); loadZone(); return; }
+  renderZone(z); show($('tzmsg'), 'Сохранено');
+});
+
 async function refreshStation() {
   const s = await api('/api/station');
   if (!s.error) renderStation(s);

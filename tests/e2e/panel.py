@@ -290,6 +290,20 @@ try:
     saved = json.load(open(os.path.join(WORK, "access.json"))).get("ask", {})
     check(s == 200 and "error" in json.loads(body) and saved.get("talk") is True, "one bad field leaves everything as it was")
     check(req("POST", "/api/settings", {"talk": {"admin": True}}, A)[0] == 400, "unknown settings are refused")
+    # Time zone: the speaker's clock until one is chosen; a zone off the list is refused.
+    s, _, body = req("GET", "/api/zone", None, A); z = json.loads(body) if s == 200 else {}
+    check(s == 200 and z.get("zone") is None and any(o["id"] == "berlin" for o in z.get("zones", [])) and z.get("now"),
+          f"the time zones and the bot's time ({body[:120]})")
+    s, _, body = req("POST", "/api/zone", {"zone": "berlin"}, A); z = json.loads(body) if s == 200 else {}
+    saved = json.load(open(os.path.join(WORK, "access.json")))
+    check(s == 200 and z.get("zone") == "berlin" and saved.get("tz") == "berlin", f"a zone is chosen and kept ({saved.get('tz')})")
+    s, _, body = req("POST", "/api/zone", {"zone": "../etc/passwd"}, A)
+    saved = json.load(open(os.path.join(WORK, "access.json")))
+    check(s == 200 and "error" in json.loads(body) and saved.get("tz") == "berlin", "a zone off the list is refused")
+    check(req("POST", "/api/zone", {"zone": "utc", "x": 1}, A)[0] == 400, "unknown fields are refused")
+    s, _, body = req("POST", "/api/zone", {"zone": None}, A)
+    saved = json.load(open(os.path.join(WORK, "access.json")))
+    check(s == 200 and json.loads(body).get("zone") is None and "tz" not in saved, "back to the speaker's clock")
     check(req("POST", "/api/settings", {"talk": {"on": False}}, {**A, "Origin": "http://evil.example"})[0] == 403, "settings from another site are refused")
     s, _, body = req("POST", "/api/voicetest", {"agent": False}, A)
     check(s == 200 and json.loads(body).get("ok"), "«Проверить голос» with Alice's voice: she says it")

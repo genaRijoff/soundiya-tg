@@ -34,6 +34,10 @@ pub struct Access {
     /// "Алиса, узнай …" (`/admin`): off, voice and copies unless the owner changes them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask: Option<crate::ask::Settings>,
+    /// The owner's time zone (`clock::ZONES`, `/admin` or the panel); the speaker's own clock
+    /// if unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tz: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -282,6 +282,14 @@ async fn route(bot: &Arc<Bot>, request: &http::Request, body: &[u8], peer: IpAdd
             },
             Err(_) => error("400 Bad Request", "непонятная проверка"),
         },
+        ("GET", "/api/zone") => json("200 OK", &zone_view(bot)),
+        ("POST", "/api/zone") => match serde_json::from_slice::<ZoneChange>(body) {
+            Ok(change) => match bot.set_time_zone(change.zone.as_deref()) {
+                Ok(()) => json("200 OK", &zone_view(bot)),
+                Err(e) => error("200 OK", &e),
+            },
+            Err(_) => error("400 Bad Request", "непонятный часовой пояс"),
+        },
         ("GET", "/api/youtube") => youtube_state(bot).await,
         ("POST", "/api/youtube") => match serde_json::from_slice::<YouTubeAction>(body) {
             Ok(action) => youtube_action(bot, action).await,
@@ -471,6 +479,34 @@ fn gemini_view(bot: &Bot) -> String {
 #[serde(deny_unknown_fields)]
 struct VoiceTest {
     agent: bool,
+}
+
+/// A time zone from `clock::ZONES`, or `null` for the speaker's own clock.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ZoneChange {
+    zone: Option<String>,
+}
+
+/// The chosen time zone, the choices with their offsets now, the bot's time and the
+/// speaker's own clock's offset.
+fn zone_view(bot: &Bot) -> String {
+    let now = crate::ask::clock::now();
+    zone_json(bot.time_zone().as_deref(), now).to_string()
+}
+
+fn zone_json(zone: Option<&str>, now: u64) -> serde_json::Value {
+    use crate::ask::clock;
+    let zone = zone.and_then(clock::zone);
+    let offset = zone.map_or_else(clock::station_offset, |z| z.offset_at(now));
+    serde_json::json!({
+        "zone": zone.map(|z| z.id),
+        "now": clock::spoken_date(now, offset),
+        "station": clock::utc_label(clock::station_offset()),
+        "zones": clock::ZONES.iter().map(|z| serde_json::json!({
+            "id": z.id, "name": z.name, "utc": clock::utc_label(z.offset_at(now)),
+        })).collect::<Vec<_>>(),
+    })
 }
 
 #[derive(Deserialize)]

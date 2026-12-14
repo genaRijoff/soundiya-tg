@@ -385,6 +385,9 @@ textarea::placeholder { color: var(--fg3); }
 .ytbar { margin: 4px 0 8px; }
 
 /* Колонка */
+.tzcard { display: grid; gap: 10px; }
+.tzcard .card-h { margin-bottom: 0; }
+.tzcard .hint { margin: 0; color: var(--fg2); font-size: 12.5px; line-height: 1.45; }
 .about { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 10px 24px; margin: 0; }
 .about dt { color: var(--fg2); }
 .about dd { margin: 0; text-align: right; color: var(--ok); }

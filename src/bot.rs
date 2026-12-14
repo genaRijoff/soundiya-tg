@@ -204,8 +204,10 @@ impl Bot {
             .updates
             .then(|| GitHub::new(&config))
             .and_then(|g| g.map_err(|e| eprintln!("updates: {e}")).ok());
+        let access = Access::load(&access_path);
+        crate::ask::clock::set_zone(access.tz.as_deref());
         Bot {
-            access: Mutex::new(Access::load(&access_path)),
+            access: Mutex::new(access),
             access_path,
             requests: Mutex::default(),
             last_action: Mutex::default(),
@@ -263,6 +265,24 @@ impl Bot {
     /// The "узнай" and conversation settings.
     pub fn gemini_settings(&self) -> crate::ask::Settings {
         self.ask_settings()
+    }
+
+    /// The chosen time zone's id; `None`: the speaker's own clock.
+    pub fn time_zone(&self) -> Option<String> {
+        self.access.lock().unwrap().tz.clone()
+    }
+
+    /// The owner's time zone: an id of `clock::ZONES`, or `None` for the speaker's own clock.
+    /// Saved, and used at once.
+    pub fn set_time_zone(&self, id: Option<&str>) -> Result<(), String> {
+        if let Some(id) = id
+            && crate::ask::clock::zone(id).is_none()
+        {
+            return Err("нет такого часового пояса".into());
+        }
+        self.access.lock().unwrap().tz = id.map(str::to_owned);
+        crate::ask::clock::set_zone(id);
+        self.save_access()
     }
 
     /// How many Gemini keys there are and how many rest at a limit (never the keys).
@@ -1855,6 +1875,23 @@ impl Bot {
             ("upd", _) => {
                 self.answer(query, "").await;
                 return self.updates_status(chat).await;
+            }
+            ("tz", _) => {
+                let zone = self.time_zone();
+                Some(admin::zones_menu(zone.as_deref(), crate::ask::clock::now()))
+            }
+            ("tzs", _) => {
+                let id = (arg != "-").then_some(arg);
+                toast = match self.set_time_zone(id) {
+                    Ok(()) => format!(
+                        "🕐 {}",
+                        id.and_then(crate::ask::clock::zone)
+                            .map_or("Как на часах колонки", |z| z.name)
+                    ),
+                    Err(e) => format!("⚠️ {e}"),
+                };
+                let zone = self.time_zone();
+                Some(admin::zones_menu(zone.as_deref(), crate::ask::clock::now()))
             }
             ("ai", _) => {
                 // Also "✖ Отмена" while a key is awaited.
