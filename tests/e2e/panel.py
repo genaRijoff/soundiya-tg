@@ -277,14 +277,12 @@ try:
     check(s == 200 and g["talk"]["name"] == "Витя" and len(g["choices"]["characters"]) == 5 and g["keys"]["count"] == 0
           and "AIza" not in body, "the Gemini settings, their choices and the keys' count (never the keys)")
     s, _, body = req("POST", "/api/settings", {"talk": {"on": True, "name": "вика", "she": True, "character": "calm", "child_age": 5,
-                                                         "minutes": 60, "rules": "Ребёнок любит поезда."}, "ask": {"voice": "alice", "search": True}}, A)
+                                                         "minutes": 60, "rules": "Ребёнок любит поезда."}, "ask": {"voice": "alice"}}, A)
     g = json.loads(body) if s == 200 else {}
     check(s == 200 and g.get("talk", {}).get("name") == "Вика" and "в женском роде" in g["talk"]["prompt"] and "Ты спокойная" in g["talk"]["prompt"],
           "a change is saved and the agent is told so at once")
-    check(g.get("ask", {}).get("search") is True and "ищи в Google" in g["talk"]["prompt"] and g["keys"].get("search") is None,
-          "weather, rates and news go to Gemini with Google Search; how the search goes is not known yet")
     saved = json.load(open(os.path.join(WORK, "access.json"))).get("ask", {})
-    check((saved.get("name"), saved.get("she"), saved.get("talk"), saved.get("talk_minutes"), saved.get("voice"), saved.get("search")) == ("Вика", True, True, 60, "alice", True),
+    check((saved.get("name"), saved.get("she"), saved.get("talk"), saved.get("talk_minutes"), saved.get("voice")) == ("Вика", True, True, 60, "alice"),
           f"and kept in access.json ({saved})")
     s, _, body = req("POST", "/api/settings", {"talk": {"on": False, "minutes": 7}}, A)
     saved = json.load(open(os.path.join(WORK, "access.json"))).get("ask", {})

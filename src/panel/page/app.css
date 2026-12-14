@@ -358,9 +358,6 @@ textarea::placeholder { color: var(--fg3); }
 .prompt { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg0); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin: 0;
   font: 12.5px/1.55 var(--sans); color: var(--fg2); max-height: 320px; overflow: auto; }
 .check { display: flex; align-items: center; gap: 10px; font-size: 13.5px; }
-.fresh { display: grid; gap: 6px; }
-.fresh .hint { margin: 0 0 0 46px; color: var(--fg2); font-size: 12.5px; line-height: 1.45; }
-.fresh .state { margin-left: 46px; line-height: 1.4; }
 .savebar { position: sticky; bottom: 12px; z-index: 15; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 16px; padding: 10px 12px; border-radius: 14px;
   background: color-mix(in srgb, var(--card) 94%, transparent); border: 1px solid var(--line2); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
 .savebar .msg { flex: 1 1 160px; }

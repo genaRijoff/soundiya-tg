@@ -10,7 +10,6 @@ use gemini::{Failure, Live, Turn};
 use keys::{Empty, Limit, Pool};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -63,38 +62,6 @@ pub const DEFAULT_TALK_VOICE: &str = "ru-ru-concierge-1";
 pub const TALK_MINUTES: &[u16] = &[5, 10, 15, 20, 30, 60, 120, 0];
 /// The owner's own rules for the agent, at most this long.
 pub const MAX_RULES_CHARS: usize = 1000;
-/// A key and model that refused Google Search are asked without it for this long.
-const NO_SEARCH_FOR: Duration = Duration::from_secs(6 * 3600);
-
-/// soundiya's own topics left to Alice (`DEFAULT_SKIP` in its asks.rs), for when some of
-/// them go to Gemini after all.
-const ALICE_TOPICS: &[&str] = &[
-    "погод",
-    "курс доллар",
-    "курс евро",
-    "курс рубл",
-    "курс валют",
-    "курс биткоин",
-    "курс крипт",
-    "пробк",
-    "новост",
-    "таймер",
-    "будильник",
-    "напомин",
-    "что игра",
-    "что за песн",
-    "какая песн",
-    "кто поет",
-    "как называется песн",
-    "как называется трек",
-];
-
-/// A topic that needs fresh data from the internet: Gemini takes it when it may search Google.
-fn fresh_topic(entry: &str) -> bool {
-    ["погод", "курс", "пробк", "новост"]
-        .iter()
-        .any(|start| entry.starts_with(start))
-}
 
 /// A character of the agent: how it talks, on top of the rules that always hold.
 pub struct Character {
@@ -333,10 +300,6 @@ pub struct Settings {
     /// The owner's own rules, added to the agent's instructions.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub rules: String,
-    /// Weather, rates, traffic and news go to Gemini too, and it may search Google (in "узнай"
-    /// and in conversations).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub search: bool,
 }
 
 fn default_voice() -> String {
@@ -370,7 +333,6 @@ impl Default for Settings {
             talk_minutes: default_talk_minutes(),
             character: default_character(),
             rules: String::new(),
-            search: false,
         }
     }
 }
@@ -445,7 +407,6 @@ impl Settings {
             self.child_age,
             &self.character,
             &self.rules,
-            self.search,
         )
     }
 
@@ -473,20 +434,9 @@ impl Settings {
         argument + " " + &self.skip_argument()
     }
 
-    /// The topics Alice keeps: `None` for soundiya's own list. With search on, the ones that
-    /// need fresh data go to Gemini.
-    pub fn alice_topics(&self) -> Option<Vec<String>> {
-        let keep = |entry: &str| (!self.search || !fresh_topic(entry)).then(|| entry.to_owned());
-        match &self.skip {
-            None if !self.search => None,
-            None => Some(ALICE_TOPICS.iter().filter_map(|e| keep(e)).collect()),
-            Some(list) => Some(list.iter().filter_map(|e| keep(e)).collect()),
-        }
-    }
-
     /// `QUESTIONS`' topic argument: `*` for soundiya's list, `-` for none, or the entries.
     pub fn skip_argument(&self) -> String {
-        match &self.alice_topics() {
+        match &self.skip {
             None => "*".into(),
             Some(list) if list.is_empty() => "-".into(),
             Some(list) => {
@@ -625,17 +575,6 @@ pub struct Asker {
     history: Mutex<Vec<(Instant, Turn)>>,
     warm: Mutex<Option<Warm>>,
     talk: Mutex<Option<Conversation>>,
-    /// Key and model pairs that refused Google Search, and since when.
-    no_search: Mutex<HashMap<(String, String), Instant>>,
-    /// The last answer with search on: whether it was asked with Google Search.
-    searched: Mutex<Option<bool>>,
-}
-
-/// A failure that Google Search may be behind: a request with it refused as a limit or as an
-/// unavailable model. Google words a refused search like any other limit ("You exceeded your
-/// current quota"), so only the same request without it tells the two apart.
-fn may_be_the_search(failure: &Failure) -> bool {
-    matches!(failure, Failure::Model(_) | Failure::Limit { .. })
 }
 
 /// Said by a Gemini voice: these words would wake the station in the middle of the answer.
@@ -660,33 +599,22 @@ fn without_clock(system: &str) -> Vec<u8> {
     out
 }
 
-/// What a model that may search Google is told about fresh data. It is said with search on even
-/// when a key refused the search: the model then has no search and says it does not know.
-const SEARCH_RULE: &str = "Свежие данные — погоду, курсы, новости, пробки, расписания, цены — \
-     ищи в Google и отвечай по найденному, своими словами, без ссылок и названий сайтов. Если \
-     нужно место, а его не назвали, попроси назвать город. Если поиска нет или ничего не нашлось, \
-     честно скажи, что не знаешь, и не выдумывай.";
-
-/// The instructions that go with each question; `search`: the owner lets Gemini search Google.
-fn instructions(for_alice: bool, search: bool) -> String {
+/// The instructions that go with each question.
+fn instructions(for_alice: bool) -> String {
     let date = clock::spoken_date(clock::now(), clock::local_offset());
     let tail = if for_alice {
         " Весь ответ — не длиннее 250 символов.".to_owned()
     } else {
         format!(" {NO_WAKE_WORDS}")
     };
-    let fresh = if search {
-        SEARCH_RULE
-    } else {
-        "Если для ответа нужны свежие данные из интернета (новости, цены, курсы, погода, \
-         расписания), честно скажи, что не знаешь, и не выдумывай."
-    };
     format!(
         "Ты — голосовой помощник умной колонки, тебя спрашивают голосом дома. Отвечай по-русски, \
          коротко и по делу: одно–два коротких предложения, примерно до тридцати слов; подробнее — \
          только если об этом просят. Без вступлений и без повтора вопроса. Ответ будет озвучен: \
          без списков, разметки, эмодзи и ссылок; числа, даты и единицы пиши так, как их \
-         естественно произносят. {fresh} Сейчас у пользователя {date}.{tail}"
+         естественно произносят. Если для ответа нужны свежие данные из интернета (новости, цены, \
+         курсы, погода, расписания), честно скажи, что не знаешь, и не выдумывай. Сейчас у \
+         пользователя {date}.{tail}"
     )
 }
 
@@ -699,25 +627,13 @@ fn talk_instructions(
     child_age: u8,
     character_id: &str,
     rules: &str,
-    search: bool,
 ) -> String {
     let date = clock::spoken_date(clock::now(), clock::local_offset());
     let manner = character(character_id).manner(she);
-    let fresh = if search {
-        format!("Если чего-то не знаешь, честно скажи об этом. {SEARCH_RULE}")
-    } else {
-        "Если чего-то не знаешь или нужны свежие данные из интернета, честно скажи об этом.".into()
-    };
     let (who, gender) = if she {
-        (
-            "собеседница",
-            "о себе говори в женском роде: «я рада», «я поняла»",
-        )
+        ("собеседница", "о себе говори в женском роде: «я рада», «я поняла»")
     } else {
-        (
-            "собеседник",
-            "о себе говори в мужском роде: «я рад», «я понял»",
-        )
+        ("собеседник", "о себе говори в мужском роде: «я рад», «я понял»")
     };
     let mut text = format!(
         "Тебя зовут {name}; {gender}. Ты {who} в умной колонке, с тобой разговаривают голосом \
@@ -725,7 +641,8 @@ fn talk_instructions(
          только если просят рассказать подробнее, сказку или историю. Иногда, не каждый раз, \
          заканчивай коротким встречным вопросом, чтобы разговор продолжался. Ответ будет \
          озвучен: без списков, разметки, эмодзи и ссылок; числа произноси словами. \
-         {NO_WAKE_WORDS} {fresh} В квадратных скобках приходят пометки для тебя, а не слова собеседника. \
+         {NO_WAKE_WORDS} Если чего-то не знаешь или нужны свежие данные из интернета, честно \
+         скажи об этом. В квадратных скобках приходят пометки для тебя, а не слова собеседника. \
          Сейчас у собеседника {date}."
     );
     if child_age > 0 {
@@ -737,11 +654,7 @@ fn talk_instructions(
              скажи, что об этом лучше спросить маму или папу. Не спрашивай имя, фамилию, адрес, \
              телефон и другие личные данные и ничего не предлагай купить.",
             years(child_age),
-            if she {
-                "тёплой и терпеливой"
-            } else {
-                "тёплым и терпеливым"
-            }
+            if she { "тёплой и терпеливой" } else { "тёплым и терпеливым" }
         );
     }
     let rules = clean_rules(rules);
@@ -839,45 +752,7 @@ impl Asker {
             history: Mutex::default(),
             warm: Mutex::default(),
             talk: Mutex::default(),
-            no_search: Mutex::default(),
-            searched: Mutex::default(),
         })
-    }
-
-    /// Is Google Search asked for with this key and model, when the owner wants it?
-    fn may_search(&self, key: &str, model: &str) -> bool {
-        let mut refused = self.no_search.lock().unwrap();
-        refused.retain(|_, since| since.elapsed() < NO_SEARCH_FOR);
-        !refused.contains_key(&(key.to_owned(), model.to_owned()))
-    }
-
-    /// A request with Google Search failed in a way the search may be behind: the same key and
-    /// model are asked again at once without it.
-    fn suspect_search(&self, key: &str, model: &str, failure: &Failure) {
-        eprintln!(
-            "ask: {model} {} with Google Search: {}; asking without it",
-            keys::mask(key),
-            failure.detail()
-        );
-    }
-
-    /// A key and model answered without Google Search what they refused with it: asked
-    /// without it for a while.
-    fn refuse_search(&self, key: &str, model: &str) {
-        eprintln!(
-            "ask: {model} {}: no Google Search here, asked without it for {} h",
-            keys::mask(key),
-            NO_SEARCH_FOR.as_secs() / 3600
-        );
-        self.no_search
-            .lock()
-            .unwrap()
-            .insert((key.to_owned(), model.to_owned()), Instant::now());
-    }
-
-    /// Whether the last answer with search on was asked with Google Search; `None` before one.
-    pub fn search_works(&self) -> Option<bool> {
-        *self.searched.lock().unwrap()
     }
 
     fn recent(&self) -> Vec<Turn> {
@@ -957,7 +832,7 @@ impl Asker {
             if !settings.on || settings.voice == ALICE {
                 return;
             }
-            (settings.voice.clone(), instructions(false, settings.search))
+            (settings.voice.clone(), instructions(false))
         };
         let mut warm = self.warm.lock().unwrap();
         if warm
@@ -984,7 +859,6 @@ impl Asker {
             },
             keys::mask(&key)
         );
-        let search = settings.search && self.may_search(&key, &model);
         let (me, session_voice, session_system) = (self.clone(), voice.clone(), system.clone());
         let task = tokio::spawn(async move {
             let opening = Instant::now();
@@ -997,7 +871,6 @@ impl Asker {
                 &model,
                 &model_voice,
                 &system,
-                search,
             )
             .await
             {
@@ -1009,16 +882,7 @@ impl Asker {
                     Some((key, live))
                 }
                 Err(failure) => {
-                    // The question itself finds out whether the search was behind it.
-                    if search && may_be_the_search(&failure) {
-                        eprintln!(
-                            "ask: {model} {} with Google Search: {}",
-                            keys::mask(&key),
-                            failure.detail()
-                        );
-                    } else {
-                        me.note(&key, &model, &failure);
-                    }
+                    me.note(&key, &model, &failure);
                     None
                 }
             }
@@ -1058,16 +922,15 @@ impl Asker {
     pub async fn answer(&self, question: &str, settings: &Settings, volume: u16) -> Outcome {
         let started = Instant::now();
         let outcome = if settings.voice == ALICE {
-            self.answer_in_text(question, settings.search).await
+            self.answer_in_text(question).await
         } else {
-            let system = instructions(false, settings.search);
+            let system = instructions(false);
             let warm = self.take_warm(&settings.voice, &system).await;
             let speech = Speech {
                 voice: &settings.voice,
                 system: &system,
                 volume,
                 listen: false,
-                search: settings.search,
             };
             self.answer_in_voice(question, &speech, self.recent(), warm)
                 .await
@@ -1092,10 +955,9 @@ impl Asker {
         outcome
     }
 
-    async fn answer_in_text(&self, question: &str, search: bool) -> Outcome {
-        let (system, history) = (instructions(true, search), self.recent());
-        // Model, key, and whether it is asked again without the search.
-        let mut queue: std::collections::VecDeque<(String, String, bool)> = self
+    async fn answer_in_text(&self, question: &str) -> Outcome {
+        let (system, history) = (instructions(true), self.recent());
+        let mut queue: std::collections::VecDeque<(String, String)> = self
             .endpoints
             .text_models
             .iter()
@@ -1103,7 +965,7 @@ impl Asker {
                 self.pool
                     .keys_for(m)
                     .into_iter()
-                    .map(move |k| (m.clone(), k, false))
+                    .map(move |k| (m.clone(), k))
             })
             .collect();
         let Some(first) = queue.pop_front() else {
@@ -1111,13 +973,9 @@ impl Asker {
         };
         let (http, api) = (&self.http, &self.endpoints.api);
         let (system, history) = (&system, &history);
-        let ask = |(model, key, plain): (String, String, bool)| {
-            let search = search && !plain && self.may_search(&key, &model);
-            async move {
-                let result =
-                    gemini::text(http, api, &key, &model, system, history, question, search).await;
-                (model, key, search, plain, result)
-            }
+        let ask = |(model, key): (String, String)| async move {
+            let result = gemini::text(http, api, &key, &model, system, history, question).await;
+            (model, key, result)
         };
         let started = tokio::time::Instant::now();
         let mut running = futures_util::stream::FuturesUnordered::new();
@@ -1127,26 +985,10 @@ impl Asker {
         let (mut passing, mut last_trouble, mut hedged) = (0, None, false);
         loop {
             tokio::select! {
-                Some((model, key, searched, plain, result)) = futures_util::StreamExt::next(&mut running) => match result {
+                Some((model, key, result)) = futures_util::StreamExt::next(&mut running) => match result {
                     Ok(text) => {
                         self.pool.worked(&key, &model);
-                        if plain {
-                            self.refuse_search(&key, &model);
-                        }
-                        if search {
-                            *self.searched.lock().unwrap() = Some(searched);
-                        }
                         return Outcome::Text { text: sayable(&text), model };
-                    }
-                    // The same key and model, at once, without the search.
-                    Err(failure) if searched && may_be_the_search(&failure) => {
-                        self.suspect_search(&key, &model, &failure);
-                        queue.push_front((model, key, true));
-                        if running.is_empty()
-                            && let Some(next) = queue.pop_front()
-                        {
-                            running.push(ask(next));
-                        }
                     }
                     Err(failure) => {
                         if !self.note(&key, &model, &failure) {
@@ -1161,7 +1003,7 @@ impl Asker {
                         }
                         // This model is not there: its other keys would only find the same.
                         if matches!(failure, Failure::Model(_)) {
-                            queue.retain(|(m, _, _)| *m != model);
+                            queue.retain(|(m, _)| *m != model);
                         }
                         // Once the first was slow, two stay in flight; otherwise one.
                         let fresh = running.is_empty();
@@ -1209,16 +1051,14 @@ impl Asker {
         let (voice, system) = (speech.voice, speech.system);
         let (started, mut passing, mut last_trouble) = (Instant::now(), 0, None);
         for model in &self.endpoints.live_models {
-            let mut keys: std::collections::VecDeque<String> = self.pool.keys_for(model).into();
+            let mut keys = self.pool.keys_for(model);
             if let Some((key, live)) = &warm
                 && &live.model == model
             {
                 keys.retain(|k| k != key);
-                keys.push_front(key.clone());
+                keys.insert(0, key.clone());
             }
-            // A key asked again without the search, after a failure with it.
-            let mut plain_for: Option<String> = None;
-            while let Some(key) = keys.pop_front() {
+            for key in keys {
                 if started.elapsed() > GIVE_UP {
                     if let Some((_, live)) = warm.take() {
                         live.close().await;
@@ -1231,13 +1071,8 @@ impl Asker {
                     .as_ref()
                     .is_some_and(|(k, live)| *k == key && &live.model == model);
                 let opening = tokio::time::Instant::now();
-                let plain = plain_for.take_if(|k| *k == key).is_some();
-                let mut search = !plain && speech.search && self.may_search(&key, model);
                 let opened = match warm.take_if(|_| ready) {
-                    Some((_, live)) => {
-                        search = live.search;
-                        Ok(live)
-                    }
+                    Some((_, live)) => Ok(live),
                     None => {
                         Live::open(
                             &self.http,
@@ -1246,7 +1081,6 @@ impl Asker {
                             model,
                             &voice_for(model, voice),
                             system,
-                            search,
                         )
                         .await
                     }
@@ -1282,12 +1116,6 @@ impl Asker {
                             }
                         );
                         self.pool.worked(&key, model);
-                        if plain {
-                            self.refuse_search(&key, model);
-                        }
-                        if speech.search {
-                            *self.searched.lock().unwrap() = Some(search);
-                        }
                         if let Some((_, live)) = warm.take() {
                             live.close().await;
                         }
@@ -1298,12 +1126,6 @@ impl Asker {
                     }
                     // The speaker could not play it: no other key would change that.
                     Err(Err(why)) => return failed(Why::Speaker(why)),
-                    // The same key and model, at once, without the search.
-                    Err(Ok(failure)) if search && may_be_the_search(&failure) => {
-                        self.suspect_search(&key, model, &failure);
-                        plain_for = Some(key.clone());
-                        keys.push_front(key);
-                    }
                     Err(Ok(failure)) => {
                         if !self.note(&key, model, &failure) {
                             return failed(Why::Question);
@@ -1360,13 +1182,12 @@ impl Asker {
     /// A short phrase in `voice` (the test buttons in `/admin`): `phrase` word for word. No
     /// session opened early is taken: it stays for the question it was opened for.
     pub async fn sample(&self, voice: &str, phrase: &str, volume: u16) -> Outcome {
-        let system = instructions(false, false);
+        let system = instructions(false);
         let speech = Speech {
             voice,
             system: &system,
             volume,
             listen: false,
-            search: false,
         };
         let question = format!("Произнеси дословно: {phrase}");
         self.answer_in_voice(&question, &speech, Vec::new(), None)
@@ -1411,7 +1232,6 @@ impl Asker {
             system: &system,
             volume,
             listen: !ending,
-            search: settings.search,
         };
         let outcome = self
             .answer_in_voice(&question, &speech, history, warm)
@@ -1459,8 +1279,6 @@ struct Speech<'a> {
     system: &'a str,
     volume: u16,
     listen: bool,
-    /// The owner lets Gemini search Google.
-    search: bool,
 }
 
 fn failed(why: Why) -> Outcome {
@@ -1632,8 +1450,8 @@ mod tests {
             without_clock("в 7:30 и 12:345, «Ю»"),
             "в 7:30 и 5, «Ю»".as_bytes()
         );
-        let friend = talk_instructions("Вика", true, 0, "friend", "", false);
-        let tales = talk_instructions("Вика", true, 0, "storyteller", "", false);
+        let friend = talk_instructions("Вика", true, 0, "friend", "");
+        let tales = talk_instructions("Вика", true, 0, "storyteller", "");
         assert_ne!(without_clock(&friend), without_clock(&tales));
     }
 
@@ -1721,24 +1539,24 @@ mod tests {
 
     #[test]
     fn instructions_name_the_date_and_the_length() {
-        assert!(instructions(true, false).contains("250 символов"));
-        assert!(!instructions(false, false).contains("250 символов"));
-        assert!(instructions(false, false).contains("Сейчас у пользователя"));
+        assert!(instructions(true).contains("250 символов"));
+        assert!(!instructions(false).contains("250 символов"));
+        assert!(instructions(false).contains("Сейчас у пользователя"));
         assert!(failure_text(&Why::NoKeys).contains("Ключ"));
         assert!(Why::NoKeys.alert().is_some() && Why::Question.alert().is_none());
     }
 
     #[test]
     fn answers_are_short_and_never_wake_the_station() {
-        assert!(instructions(false, false).contains("до тридцати слов"));
-        assert!(instructions(false, false).contains(NO_WAKE_WORDS));
+        assert!(instructions(false).contains("до тридцати слов"));
+        assert!(instructions(false).contains(NO_WAKE_WORDS));
         // Alice reads her own text: her name does not wake her.
-        assert!(!instructions(true, false).contains(NO_WAKE_WORDS));
-        let agent = talk_instructions("Витя", false, 0, "friend", "", false);
+        assert!(!instructions(true).contains(NO_WAKE_WORDS));
+        let agent = talk_instructions("Витя", false, 0, "friend", "");
         assert!(agent.starts_with("Тебя зовут Витя; о себе говори в мужском роде"));
         assert!(agent.contains(NO_WAKE_WORDS) && agent.contains("Сейчас у собеседника"));
         assert!(!agent.contains("ребёнок"));
-        let child = talk_instructions("Маша", false, 5, "friend", "", false);
+        let child = talk_instructions("Маша", false, 5, "friend", "");
         assert!(child.contains("Твоему собеседнику 5 лет: это ребёнок"));
         assert!(child.contains("спросить маму или папу"));
         assert!(child.contains("личные данные"));
@@ -1747,7 +1565,7 @@ mod tests {
     /// "Вика": she speaks of herself in the feminine, and so does every character.
     #[test]
     fn a_she_is_told_so_and_gets_the_feminine_characters() {
-        let she = talk_instructions("Вика", true, 5, "friend", "", false);
+        let she = talk_instructions("Вика", true, 5, "friend", "");
         assert!(she.starts_with("Тебя зовут Вика; о себе говори в женском роде: «я рада»"));
         assert!(she.contains("Ты собеседница в умной колонке"));
         assert!(she.contains("Ты добрая, весёлая и любознательная"));
@@ -1756,7 +1574,7 @@ mod tests {
         for c in CHARACTERS {
             assert_ne!(c.title(true), c.title(false), "{}", c.id);
             assert_ne!(c.manner(true), c.manner(false), "{}", c.id);
-            let her = talk_instructions("Вика", true, 0, c.id, "", false);
+            let her = talk_instructions("Вика", true, 0, c.id, "");
             assert!(her.contains(c.manner(true)) && !her.contains(c.manner(false)));
         }
         assert_eq!(character("joker").title(true), "Хохотушка");
@@ -1768,19 +1586,18 @@ mod tests {
 
     #[test]
     fn a_character_and_the_owners_rules_come_on_top_of_what_always_holds() {
-        let calm = talk_instructions("Витя", false, 5, "calm", "", false);
+        let calm = talk_instructions("Витя", false, 5, "calm", "");
         assert!(calm.contains("Ты спокойный и ласковый"));
         assert!(calm.contains(NO_WAKE_WORDS) && calm.contains("спросить маму или папу"));
         assert!(!calm.contains("Правила от родителей"));
         // An unknown character is the default one.
-        assert!(talk_instructions("Витя", false, 0, "pirate", "", false).contains("как друг"));
+        assert!(talk_instructions("Витя", false, 0, "pirate", "").contains("как друг"));
         let ruled = talk_instructions(
             "Витя",
             false,
             5,
             "friend",
             "  Ребёнка зовут Олег.\n\n\tОн любит поезда.\u{7}  ",
-            false,
         );
         assert!(ruled.ends_with(
             "если они не противоречат всему, что сказано выше:\nРебёнка зовут Олег.\nОн любит поезда."
@@ -1824,85 +1641,14 @@ mod tests {
     }
 
     #[test]
-    fn with_search_the_fresh_topics_go_to_gemini() {
-        let off = Settings::default();
-        assert_eq!(
-            (off.alice_topics(), off.skip_argument()),
-            (None, "*".to_owned())
-        );
-        let on = Settings {
-            search: true,
-            ..off.clone()
-        };
-        let kept = on.skip_argument();
-        assert!(
-            kept.starts_with("таймер,будильник,напомин,что игра,"),
-            "{kept}"
-        );
-        for fresh in ["погод", "курс", "пробк", "новост"] {
-            assert!(!kept.contains(fresh), "{kept}");
-        }
-        assert_eq!(kept.split(',').count(), ALICE_TOPICS.len() - 9);
-        // The owner's own list loses its fresh topics too; nothing left: everything to Gemini.
-        let own = Settings {
-            skip: Some(vec!["курс доллар".into(), "сказк".into()]),
-            ..on.clone()
-        };
-        assert_eq!(own.skip_argument(), "сказк");
-        let fresh_only = Settings {
-            skip: Some(vec!["погод".into()]),
-            ..on.clone()
-        };
-        assert_eq!(fresh_only.skip_argument(), "-");
-        let none = Settings {
-            skip: Some(Vec::new()),
-            ..on.clone()
-        };
-        assert_eq!(none.skip_argument(), "-");
-        assert_eq!(
-            Settings {
-                search: false,
-                ..own
-            }
-            .skip_argument(),
-            "курс доллар,сказк"
-        );
-        // The search is saved only when it is on: older builds read the file as before.
-        assert!(!serde_json::to_string(&off).unwrap().contains("search"));
-        let saved = serde_json::to_string(&on).unwrap();
-        assert!(serde_json::from_str::<Settings>(&saved).unwrap().search);
-        // What Gemini is told about fresh data.
-        assert!(instructions(false, true).contains("ищи в Google"));
-        assert!(!instructions(false, false).contains("Google"));
-        assert!(instructions(true, true).contains("250 символов"));
-        assert!(on.agent_instructions().contains("ищи в Google"));
-        assert!(!off.agent_instructions().contains("Google"));
-        assert_ne!(
-            without_clock(&instructions(false, true)),
-            without_clock(&instructions(false, false))
-        );
-    }
-
-    #[test]
-    fn failures_the_search_may_be_behind_are_asked_again_without_it() {
-        let quota = "You exceeded your current quota, please check your plan and billing details.";
-        assert!(may_be_the_search(&gemini::classify_text(quota, "")));
-        assert!(may_be_the_search(&Failure::Model(
-            "Search Grounding is not supported".into()
-        )));
-        assert!(!may_be_the_search(&Failure::Passing("timeout".into())));
-        assert!(!may_be_the_search(&Failure::Refused("blocked".into())));
-        assert!(!may_be_the_search(&Failure::Key {
-            limit: Limit::Invalid,
-            detail: String::new(),
-        }));
-    }
-
-    #[test]
     fn conversations_are_asked_for_with_the_agents_name() {
         // Old access.json: conversations off, Витя, the concierge, ten minutes.
         let old: Settings = serde_json::from_str(r#"{"on":true,"voice":"Kore"}"#).unwrap();
         assert!(!old.talk && old.listens());
+        // A test build kept "search" here: it is read past, not refused.
+        let tested: crate::access::Access =
+            serde_json::from_str(r#"{"ask":{"on":true,"search":true},"tz":"berlin"}"#).unwrap();
+        assert!(tested.ask().on && tested.tz.as_deref() == Some("berlin"));
         assert_eq!(old.name, "Витя");
         assert_eq!(old.agent_voice(), DEFAULT_TALK_VOICE);
         assert_eq!((old.child_age, old.talk_minutes), (0, 10));

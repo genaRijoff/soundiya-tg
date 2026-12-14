@@ -871,17 +871,6 @@ function renderSettings() {
   $('talkon').setAttribute('aria-checked', String(!!t.on));
   $('askon').setAttribute('aria-checked', String(!!a.on));
   $('acopy').setAttribute('aria-checked', String(!!a.copy));
-  $('asearch').setAttribute('aria-checked', String(!!a.search));
-  $('asearchhint').textContent = a.search
-    ? 'Gemini ищет в Google — и в «узнай», и в разговоре с ' + gemini.talk.with + '. Таймеры, будильники и «что играет» — по-прежнему Алиса.'
-    : 'Сейчас на них отвечает Алиса.';
-  // How the search went at the last answer: only for the saved choice.
-  const works = gemini.keys.search, st = $('asearchstate');
-  st.hidden = !(a.search && gemini.ask.search);
-  st.textContent = works === true ? 'Поиск Google работает'
-    : works === false ? 'На этих ключах поиск недоступен — Gemini отвечает без него'
-    : 'Проверится на первом вопросе';
-  st.className = 'state' + (works === true ? ' ok' : works === false ? ' bad' : '');
   if (document.activeElement !== $('tname')) $('tname').value = name;
   for (const b of $('tshe').children) { const on = (b.dataset.she === '1') === !!t.she; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
   $('tvoice').replaceChildren(...c.voices.map(v => option(v.id, v.name + ' — ' + v.note, v.id === t.voice)));
@@ -916,7 +905,6 @@ function toggleSwitch(id, get, set) {
 toggleSwitch('talkon', () => form.talk.on, v => { form.talk.on = v; });
 toggleSwitch('askon', () => form.ask.on, v => { form.ask.on = v; });
 toggleSwitch('acopy', () => form.ask.copy, v => { form.ask.copy = v; });
-toggleSwitch('asearch', () => form.ask.search, v => { form.ask.search = v; });
 $('tshe').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; form.talk.she = b.dataset.she === '1'; dirty(); renderSettings(); });
 $('tname').addEventListener('input', () => { form.talk.name = $('tname').value.trim(); dirty(); });
 $('tvoice').addEventListener('change', () => { form.talk.voice = $('tvoice').value; dirty(); });
@@ -935,7 +923,7 @@ $('gform').addEventListener('submit', async e => {
   const t = form.talk, a = form.ask;
   const r = await api('/api/settings', {
     talk: { on: !!t.on, name: t.name, she: !!t.she, voice: t.voice, character: t.character, child_age: t.child_age, minutes: t.minutes, rules: t.rules || '' },
-    ask: { on: !!a.on, voice: a.voice, copy: !!a.copy, search: !!a.search },
+    ask: { on: !!a.on, voice: a.voice, copy: !!a.copy },
   });
   if (r.error) { show($('gmsg'), r.error, true); return; }
   applySettings(r);
