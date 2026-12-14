@@ -319,6 +319,52 @@ impl Bot {
 
     /// "Проверить голос" on the panel: a short phrase in the voice of "узнай" answers or of the
     /// agent (`agent`), on the speaker; what went wrong, in plain words.
+    /// A question typed on the panel: answered aloud on the speaker, as "узнай" answers are
+    /// (`speak`), or in text only. The answer's text, or why there is none.
+    pub async fn panel_question(&self, question: &str, speak: bool) -> Result<String, String> {
+        use crate::ask::Outcome;
+        let outcome = if speak {
+            let settings = self.ask_settings();
+            let volume = self.access.lock().unwrap().voice_volume();
+            let outcome = self.ask.answer(question, &settings, volume).await;
+            if let Outcome::Text { text, .. } = &outcome
+                && let Err(e) = self.command("SAY", text).await
+            {
+                eprintln!("panel: say: {e}");
+            }
+            outcome
+        } else {
+            self.ask.answer_text(question).await
+        };
+        match outcome {
+            Outcome::Spoken { words, .. } if words.trim().is_empty() => {
+                Ok("(ответ голосом)".into())
+            }
+            Outcome::Spoken { words: text, .. } | Outcome::Text { text, .. } => {
+                Ok(text.trim().to_owned())
+            }
+            Outcome::Failed { say, why } => {
+                self.ask_alert(&why).await;
+                Err(say)
+            }
+        }
+    }
+
+    /// The voice "узнай" answers in, as the owner knows it ("Подкастер", "Алиса").
+    pub fn ask_voice_name(&self) -> String {
+        crate::ask::voice_name(&self.ask_settings().voice)
+    }
+
+    /// The installed soundiya's release ("0.1.10-bot.9") or version.
+    pub async fn soundiya_version(&self) -> Option<String> {
+        let installed = updates::installed(&self.config.soundiya_bin).await?;
+        Some(
+            installed
+                .release
+                .map_or(installed.version, |r| version_of(&r).to_owned()),
+        )
+    }
+
     pub async fn voice_test(&self, agent: bool) -> Result<(), String> {
         use crate::ask::{Outcome, Why};
         let settings = self.ask_settings();

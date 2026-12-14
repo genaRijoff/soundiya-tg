@@ -16,7 +16,9 @@ const QUEUE = 25;
 const SHOWN = 5;          // rows of a list before «Показать все»
 const RECENT = 6;         // searches kept per source
 const SOURCES = { soundcloud: 'SoundCloud', youtube: 'YouTube' };
-const VIEWS = ['home', 'gemini', 'station'];
+const VIEWS = ['home', 'player', 'talk', 'ask', 'station', 'connections'];
+// Pages with the settings' save bar: no mini player over it.
+const FORMS = ['talk', 'ask'];
 const PHONE = matchMedia('(max-width: 860px)');
 
 let player = null;        // the last /api/state
@@ -109,28 +111,36 @@ document.querySelectorAll('.logout').forEach(b => b.addEventListener('click', as
 
 // ---- pages ----
 function go(name) {
-  // Older links: the music pages are the home page now.
-  if (name === 'soundcloud' || name === 'youtube' || name === 'music') { setSource(name === 'youtube' ? 'yt' : stored('source', 'sc')); name = 'home'; }
+  // Older links: the music pages are the player now, Gemini is the conversation.
+  if (name === 'soundcloud' || name === 'youtube' || name === 'music') { setSource(name === 'youtube' ? 'yt' : stored('source', 'sc')); name = 'player'; }
+  if (name === 'gemini') name = 'talk';
   view = VIEWS.includes(name) ? name : 'home';
   const mark = (a, on) => {
     a.classList.toggle('on', on);
     if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   };
   document.querySelectorAll('[data-view]').forEach(a => mark(a, a.dataset.view === view));
-  document.querySelectorAll('[data-tab]').forEach(a => mark(a, a.dataset.tab === view));
+  document.querySelectorAll('[data-tab]').forEach(a => mark(a, a.dataset.tab.split(' ').includes(view)));
   document.querySelectorAll('.page').forEach(p => p.classList.toggle('on', p.id === 'page-' + view));
   closeSheet();
+  showMore(false);
   renderMini();
   refreshStation();
-  if (view === 'station') { refreshYouTube(); loadSettings(); loadZone(); }
-  if (view === 'gemini') loadSettings();
+  if (view === 'home') { loadSettings(); loadChat(); }
+  if (view === 'station') loadZone();
+  if (view === 'connections') { refreshYouTube(); loadSettings(); }
+  if (FORMS.includes(view)) loadSettings();
   window.scrollTo({ top: 0 });
 }
+// «Ещё» on a phone: the pages that have no tab of their own.
+function showMore(on) { $('moremenu').hidden = !on; $('morebtn').setAttribute('aria-expanded', String(on)); }
+$('morebtn').addEventListener('click', e => { e.stopPropagation(); showMore($('moremenu').hidden); });
+document.addEventListener('click', e => { if (!$('moremenu').hidden && !e.target.closest('#moremenu')) showMore(false); });
 window.addEventListener('hashchange', () => go(location.hash.slice(1)));
 
 // ---- the whole player as a sheet over the page (on a phone) ----
 function openSheet() {
-  if (!PHONE.matches) { if (view !== 'home') location.hash = '#home'; return; }
+  if (!PHONE.matches) { if (view !== 'player') location.hash = '#player'; return; }
   $('app').classList.add('sheet');
   document.body.style.overflow = 'hidden';
   renderMini();
@@ -154,6 +164,8 @@ function drawPosition() {
   const pct = clock.dur ? Math.min(100, pos / clock.dur * 100) : 0;
   if (!seekDrag) { $('progress').style.width = pct + '%'; $('seekdot').style.left = pct + '%'; }
   $('miniprogress').style.width = pct + '%';
+  $('hpbar').style.width = pct + '%';
+  $('hppos').textContent = mmss(pos);
 }
 setInterval(drawPosition, 500);
 
@@ -178,11 +190,13 @@ function renderPlayer(s) {
   const art = t && okArt(t.art) ? artSize(t.art, 't500x500') : '';
   setCover($('cover'), art);
   $('dur').textContent = mmss(t ? t.duration : 0);
+  renderHomePlayer(t, s, idle, art);
   clock = { pos: s.position || 0, at: Date.now(), dur: t ? t.duration : 0, running: s.state === 'playing' };
   drawPosition();
   const want = s.state === 'playing' ? 'pause' : 'play';
   setIcon($('toggle'), want);
   setIcon($('minitoggle'), want);
+  setIcon($('hptoggle'), want);
   $('repeatbtn').classList.toggle('on', !!s.repeat);
   $('repeatbtn').setAttribute('aria-pressed', String(!!s.repeat));
   $('openbtn').disabled = !(t && okPage(t.url));
@@ -203,13 +217,24 @@ function renderPlayer(s) {
   online(true);
 }
 
+// The track on the home page's card.
+function renderHomePlayer(t, s, idle, art) {
+  $('hplayer').dataset.state = idle ? 'idle' : s.state;
+  $('hpsrc').textContent = t ? (SOURCES[t.source] || SOURCES.soundcloud) + (s.state === 'paused' ? ' · пауза' : '') : '';
+  $('hptitle').textContent = t ? t.title : 'Ничего не играет';
+  $('hpartist').textContent = t ? t.artist : 'Включи что-нибудь или скажи Алисе';
+  setCover($('hpcover'), art);
+  $('hpdur').textContent = mmss(t ? t.duration : 0);
+  $('naveq').hidden = idle || s.state !== 'playing';
+}
+
 // The mini player: on a phone everywhere but under the settings' save bar (a tap opens the
-// whole player); on a computer on the pages without the whole player.
+// whole player); on a computer on the pages without a player card.
 function renderMini() {
   const t = current();
   const playing = !!t && !!player && player.state !== 'idle';
   const sheet = $('app').classList.contains('sheet');
-  const show = playing && !sheet && view !== 'gemini' && (PHONE.matches || view !== 'home');
+  const show = playing && !sheet && !FORMS.includes(view) && (PHONE.matches || !['home', 'player'].includes(view));
   $('mini').hidden = !show;
   $('app').classList.toggle('withmini', show);
   if (!show) return;
@@ -247,7 +272,8 @@ function online(ok) {
   reachable = ok;
   $('logo').classList.toggle('off', !ok);
   $('statusdot').classList.toggle('off', !ok);
-  renderHomeStatus();
+  $('homedot').classList.toggle('off', !ok);
+  renderHomeState();
 }
 
 async function refresh() {
@@ -288,30 +314,34 @@ $('openbtn').addEventListener('click', () => {
 // The heart: the playing track into the likes (SoundCloud or YouTube) or out of them. It turns
 // at once and back if refused; until the panel knows (s.liked null) it shows as not liked.
 let likeBusy = false;
+const HEARTS = ['likebtn', 'hplike'];
 function renderLike(s) {
   const t = current();
-  const b = $('likebtn');
   const can = !!t && s.state !== 'idle' && (t.source !== 'youtube' || !!videoOf(t));
-  b.hidden = !can;
-  b.parentElement.classList.toggle('has-like', can);
-  if (likeBusy) return;
-  b.setAttribute('aria-pressed', String(s.liked === true));
-  b.title = s.liked === true ? 'Убрать из лайков' : 'Нравится';
+  $('likebtn').parentElement.classList.toggle('has-like', can);
+  for (const id of HEARTS) {
+    const b = $(id);
+    b.hidden = !can;
+    if (likeBusy) continue;
+    b.setAttribute('aria-pressed', String(s.liked === true));
+    b.title = s.liked === true ? 'Убрать из лайков' : 'Нравится';
+  }
 }
-$('likebtn').addEventListener('click', async () => {
+async function toggleLike(b) {
   if (likeBusy) return;
-  const b = $('likebtn');
   const on = b.getAttribute('aria-pressed') !== 'true';
   const t = current();
+  const press = v => HEARTS.forEach(id => $(id).setAttribute('aria-pressed', String(v)));
   likeBusy = true;
-  b.setAttribute('aria-pressed', String(on));
+  press(on);
   const r = await run($('actmsg'), on ? 'Ставлю лайк…' : 'Убираю лайк…', { do: 'like', on });
   likeBusy = false;
-  if (r.error) { b.setAttribute('aria-pressed', String(!on)); return; }
+  if (r.error) { press(!on); return; }
   show($('actmsg'), r.ok);
   // "Мои лайки" are read again.
   if (t && t.source === 'youtube') ytLoaded = 0; else if (signedIn) loadMine();
-});
+}
+HEARTS.forEach(id => $(id).addEventListener('click', () => toggleLike($(id))));
 
 // Seek: press or drag on the bar.
 let seekDrag = false;
@@ -345,6 +375,9 @@ function setVolume(level) {
   r.value = level;
   r.style.setProperty('--p', level + '%');
   $('volval').textContent = level;
+  const ten = Math.round(level / 10);
+  $('hvolrange').value = ten;
+  $('hvolval').textContent = ten;
 }
 function sendVolume(level) {
   volDragging = true;
@@ -358,6 +391,10 @@ function sendVolume(level) {
 $('volrange').addEventListener('input', () => sendVolume(Number($('volrange').value)));
 $('voldown').addEventListener('click', () => sendVolume(Math.max(0, Number($('volrange').value) - 5)));
 $('volup').addEventListener('click', () => sendVolume(Math.min(100, Number($('volrange').value) + 5)));
+// The home card: Alice's steps, 0–10.
+$('hvolrange').addEventListener('input', () => sendVolume(Number($('hvolrange').value) * 10));
+$('hvoldown').addEventListener('click', () => sendVolume(Math.max(0, Number($('hvolrange').value) - 1) * 10));
+$('hvolup').addEventListener('click', () => sendVolume(Math.min(10, Number($('hvolrange').value) + 1) * 10));
 
 // The sleep timer.
 $('sleepbtn').addEventListener('click', () => {
@@ -409,13 +446,37 @@ function uptimeText(sec) {
   return d ? d + ' д ' + h + ' ч' : h ? h + ' ч ' + m + ' мин' : m + ' мин';
 }
 const has = v => typeof v === 'number';
+// A tile's small graph: the last points of one number, scaled to `lo`..`hi`.
+function spark(id, values, lo, hi) {
+  const svg = $(id).querySelector('.spark');
+  if (!svg) return;
+  const pts = values.map((v, i) => [i, v]).filter(([, v]) => has(v));
+  if (pts.length < 2) { svg.style.visibility = 'hidden'; return; }
+  svg.style.visibility = '';
+  const n = values.length - 1 || 1;
+  const xy = pts.map(([i, v]) => (i / n * 200).toFixed(1) + ',' + (34 - Math.max(0, Math.min(1, (v - lo) / (hi - lo))) * 30).toFixed(1)).join(' ');
+  svg.querySelector('polyline').setAttribute('points', xy);
+  svg.querySelector('polygon').setAttribute('points', pts[0][0] / n * 200 + ',34 ' + xy + ' ' + (pts[pts.length - 1][0] / n * 200) + ',34');
+}
 function renderStation(s) {
   station = s;
+  const hist = Array.isArray(s.hist) ? s.hist : [];
+  const col = k => hist.map(p => p[k]);
+  // The temperature when the speaker has a sensor; free space on /data in its place otherwise.
+  $('t-temp').hidden = !has(s.temp);
+  $('t-data').hidden = has(s.temp);
+  if (has(s.temp)) {
+    tile('t-temp', String(Math.round(s.temp)), '°C', s.temp, 'процессор', s.temp > 80 ? 'warn' : '');
+    spark('t-temp', col('temp'), 30, 90);
+  }
+  spark('t-mem', col('mem'), 0, 100);
+  spark('t-cpu', col('cpu'), 0, 100);
+  spark('t-wifi', col('wifi'), -90, -30);
   if (has(s.mem_used) && has(s.mem_total)) {
     const pct = s.mem_used / s.mem_total * 100;
     tile('t-mem', String(s.mem_used), 'из ' + s.mem_total + ' МБ', pct, 'свободно ' + (s.mem_total - s.mem_used) + ' МБ', pct > 90 ? 'warn' : '');
   } else tile('t-mem', '–', '', 0, 'нет данных');
-  if (has(s.cpu)) tile('t-cpu', String(s.cpu), '%', s.cpu, 'загрузка', s.cpu > 90 ? 'warn' : '');
+  if (has(s.cpu)) tile('t-cpu', String(s.cpu), '%', s.cpu, has(s.own) ? 'soundiya и бот — ' + s.own + ' %' : 'загрузка', s.cpu > 90 ? 'warn' : '');
   else tile('t-cpu', '–', '', 0, 'считаю…');
   if (has(s.wifi)) tile('t-wifi', String(s.wifi).replace('-', '−'), 'дБм', (s.wifi + 90) / 60 * 100, wifiWord(s.wifi), s.wifi < -75 ? 'warn' : '');
   else tile('t-wifi', '–', '', 0, 'нет данных');
@@ -424,26 +485,32 @@ function renderStation(s) {
     tile('t-data', String(s.data_free), 'МБ', (s.data_total - s.data_free) / s.data_total * 100,
       low ? 'мало места: обновления могут не встать' : 'из ' + s.data_total + ' МБ', low ? 'bad' : '');
   } else tile('t-data', '–', '', 0, 'нет данных');
-  $('ds-mem').textContent = has(s.mem_used) ? s.mem_used + ' МБ' : '–';
-  $('ds-cpu').textContent = has(s.cpu) ? s.cpu + '%' : '–';
-  $('ds-wifi').textContent = has(s.wifi) ? String(s.wifi).replace('-', '−') : '–';
-  $('ds-data').textContent = has(s.data_free) ? s.data_free + ' МБ' : '–';
   $('ver').textContent = s.bot ? 'v' + s.bot : '';
   setState($('c-bot'), s.bot ? 'работает · версия ' + s.bot : 'работает', true);
-  $('status').textContent = 'Яндекс Станция Мини' + (s.bot ? ' · бот ' + s.bot : '') + (has(s.uptime) ? ' · работает ' + uptimeText(s.uptime) : '');
-  renderHomeStatus();
+  const line = 'Яндекс Станция Мини' + (s.bot ? ' · бот ' + s.bot : '') + (s.soundiya ? ' · soundiya ' + s.soundiya : '') + (has(s.uptime) ? ' · работает ' + uptimeText(s.uptime) : '');
+  $('status').textContent = line;
+  $('homesub').textContent = line;
+  renderHomeState();
 }
-// One line for the home page: all fine, or the one thing to look at.
-function renderHomeStatus() {
-  const s = station || {};
-  let text = 'колонка в порядке', bad = false;
-  if (!reachable) { text = 'нет связи с колонкой'; bad = true; }
-  else if (has(s.data_free) && s.data_free < 5) { text = 'мало места на колонке'; bad = true; }
-  else if (has(s.mem_used) && has(s.mem_total) && s.mem_used / s.mem_total > .9) { text = 'память колонки на пределе'; bad = true; }
-  else if (has(s.wifi) && s.wifi < -75) { text = 'слабый Wi‑Fi'; bad = true; }
-  const el = $('homestatus');
-  el.querySelector('span').textContent = text + ' ›';
-  el.querySelector('.dot').classList.toggle('off', bad);
+// «Состояние» on the home page: soundiya, «узнай», the conversation, the keys, the space.
+function renderHomeState() {
+  const s = station || {}, g = gemini;
+  const rows = [['soundiya', reachable ? 'на связи' + (s.soundiya ? ' · ' + s.soundiya : '') : 'нет связи', reachable ? '' : 'bad']];
+  if (g) {
+    rows.push(['«Алиса, узнай»', g.ask.on ? 'включено' : 'выключено', g.ask.on ? '' : 'idle']);
+    rows.push(['Разговор с ' + g.talk.with, g.talk.on ? 'включён' : 'выключен', g.talk.on ? '' : 'idle']);
+    const k = g.keys, ok = k.count - k.paused;
+    rows.push(['Ключи Gemini', k.count ? ok + ' из ' + k.count + ' работают' : 'нет ключей', k.count && ok ? '' : 'bad']);
+  }
+  if (has(s.data_free) && has(s.data_total)) rows.push(['Свободно на /data', s.data_free + ' из ' + s.data_total + ' МБ', s.data_free < 5 ? 'bad' : '']);
+  const sig = JSON.stringify(rows);
+  if ($('hstate').dataset.sig === sig) return;
+  $('hstate').dataset.sig = sig;
+  $('hstate').replaceChildren(...rows.flatMap(([k, v, cls]) => {
+    const dt = document.createElement('dt'); dt.textContent = k;
+    const dd = document.createElement('dd'); dd.textContent = v; if (cls) dd.className = cls;
+    return [dt, dd];
+  }));
 }
 // ---- time zone ----
 function renderZone(z) {
@@ -832,24 +899,31 @@ function renderAbout(s) {
 let gemini = null;          // the last /api/settings
 let form = null;            // what the form holds, not yet saved
 let formDirty = false;
+const all = sel => document.querySelectorAll(sel);
 async function loadSettings() {
-  if (formDirty && view === 'gemini') return;
+  if (formDirty && FORMS.includes(view)) return;
   const r = await api('/api/settings');
-  if (r.error) { show($('gload'), r.error, true); return; }
-  show($('gload'), '');
+  if (r.error) { all('.gload').forEach(el => show(el, r.error, true)); return; }
+  all('.gload').forEach(el => show(el, ''));
   applySettings(r);
 }
 function applySettings(r) {
   gemini = r;
   form = JSON.parse(JSON.stringify({ talk: r.talk, ask: r.ask }));
   formDirty = false;
-  $('gform').hidden = false;
+  all('.gform').forEach(f => { f.hidden = false; });
   renderSettings();
   const k = r.keys;
   const keys = k.count ? 'ключей: ' + k.count + (k.paused ? ' (на паузе: ' + k.paused + ')' : '') : 'ключей нет';
   setState($('c-keys'), k.count ? keys : 'ключей нет: добавь в Telegram', k.count ? (k.paused < k.count ? true : false) : false);
-  $('gsub').textContent = 'Разговор и «Алиса, узнай» · ' + keys;
-  $('navagent').textContent = r.talk.name + ' и «узнай»';
+  all('.gsub').forEach(el => { el.textContent = (el.closest('#page-talk') ? 'Разговор с Gemini' : 'Вопросы к Gemini голосом') + ' · ' + keys; });
+  $('navname').textContent = r.talk.name;
+  $('navtalk').textContent = r.talk.on ? 'разговор включён' : 'разговор выключен';
+  $('navtalkdot').hidden = !r.talk.on;
+  $('navaskdot').hidden = !r.ask.on;
+  $('talkh1').textContent = r.talk.name;
+  $('chatsub').textContent = chatSub();
+  renderHomeState();
 }
 function option(value, label, selected) {
   const o = document.createElement('option'); o.value = value; o.textContent = label; o.selected = selected; return o;
@@ -895,10 +969,15 @@ function renderSettings() {
   $('talkhint').textContent = '«Алиса, позови ' + saved.called + '» — и дальше можно говорить без «Алиса»: после каждого ответа колонка слушает сама.';
   $('tprompt').textContent = 'Что знает ' + saved.name;
   $('tprompttext').textContent = saved.prompt;
-  $('greset').hidden = !formDirty;
-  $('gsave').disabled = !formDirty;
+  all('.greset').forEach(b => { b.hidden = !formDirty; });
+  all('.gsave').forEach(b => { b.disabled = !formDirty; });
 }
-function dirty() { formDirty = true; show($('gmsg'), ''); $('greset').hidden = false; $('gsave').disabled = false; }
+function dirty() {
+  formDirty = true;
+  all('.gmsg').forEach(el => show(el, ''));
+  all('.greset').forEach(b => { b.hidden = false; });
+  all('.gsave').forEach(b => { b.disabled = false; });
+}
 function toggleSwitch(id, get, set) {
   $(id).addEventListener('click', () => { set(!get()); dirty(); renderSettings(); });
 }
@@ -914,21 +993,22 @@ $('tprompt').addEventListener('click', () => {
   const open = $('tprompttext').hidden;
   $('tprompttext').hidden = !open; $('tprompt').setAttribute('aria-expanded', String(open));
 });
-$('greset').addEventListener('click', () => { if (gemini) applySettings(gemini); show($('gmsg'), ''); });
-$('gform').addEventListener('submit', async e => {
+all('.greset').forEach(b => b.addEventListener('click', () => { if (gemini) applySettings(gemini); all('.gmsg').forEach(el => show(el, '')); }));
+all('.gform').forEach(f => f.addEventListener('submit', async e => {
   e.preventDefault();
   if (!form) return;
-  if (!/^\p{L}{2,20}$/u.test(form.talk.name)) { show($('gmsg'), 'Имя — одно слово из букв, от 2 до 20', true); $('tname').focus(); return; }
-  busy($('gmsg'), 'Сохраняю…');
+  const msg = f.querySelector('.gmsg');
+  if (!/^\p{L}{2,20}$/u.test(form.talk.name)) { show(msg, 'Имя — одно слово из букв, от 2 до 20 (страница ' + form.talk.name + ')', true); return; }
+  busy(msg, 'Сохраняю…');
   const t = form.talk, a = form.ask;
   const r = await api('/api/settings', {
     talk: { on: !!t.on, name: t.name, she: !!t.she, voice: t.voice, character: t.character, child_age: t.child_age, minutes: t.minutes, rules: t.rules || '' },
     ask: { on: !!a.on, voice: a.voice, copy: !!a.copy },
   });
-  if (r.error) { show($('gmsg'), r.error, true); return; }
+  if (r.error) { show(msg, r.error, true); return; }
   applySettings(r);
-  show($('gmsg'), 'Сохранено. Колонка узнает новое за 20 секунд.');
-});
+  show(msg, 'Сохранено. Колонка узнает новое за 20 секунд.');
+}));
 async function voiceTest(agent, el) {
   if (formDirty) { show(el, 'Сначала сохрани изменения', true); return; }
   busy(el, 'Говорю на колонке…');
@@ -938,6 +1018,66 @@ async function voiceTest(agent, el) {
 $('ttest').addEventListener('click', () => voiceTest(true, $('ttestmsg')));
 $('atest').addEventListener('click', () => voiceTest(false, $('atestmsg')));
 window.addEventListener('beforeunload', e => { if (formDirty) { e.preventDefault(); e.returnValue = ''; } });
+
+// ---- the chat on the home page: a question to Gemini, answered aloud on the speaker or here ----
+let chatSig = '';
+const CHAT_EMPTY = $('chatempty');
+function chatSub() {
+  const speak = $('chatspeak').getAttribute('aria-checked') === 'true';
+  return speak ? 'ответит голосом колонки' + (chatVoice ? ' · ' + chatVoice : '') : 'ответит здесь, колонка промолчит';
+}
+let chatVoice = '';
+function hhmm(at) { const d = new Date(at * 1000); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
+function renderChat(r, pending) {
+  chatVoice = r.voice || chatVoice;
+  $('chatsub').textContent = chatSub();
+  const lines = r.lines || [];
+  const sig = JSON.stringify(lines) + '|' + (pending || '');
+  if (sig === chatSig) return;
+  chatSig = sig;
+  const els = [];
+  if (lines.length || pending) { const d = document.createElement('div'); d.className = 'day'; d.textContent = 'Сегодня'; els.push(d); }
+  for (const l of lines) {
+    const m = document.createElement('div'); m.className = 'm ' + l.who; m.textContent = l.text;
+    const sm = document.createElement('small');
+    const took = l.ms ? (l.ms / 1000).toFixed(1).replace('.', ',') + ' с · ' : '';
+    sm.textContent = l.who === 'me' ? hhmm(l.at) : (l.voiced ? 'голосом колонки · ' : '') + took + hhmm(l.at);
+    m.append(sm); els.push(m);
+  }
+  if (pending) {
+    const me = document.createElement('div'); me.className = 'm me'; me.textContent = pending; els.push(me);
+    const w = document.createElement('div'); w.className = 'm ai wait'; w.textContent = 'Думаю…'; els.push(w);
+  }
+  $('msgs').replaceChildren(...(els.length ? els : [CHAT_EMPTY]));
+  $('msgs').scrollTop = $('msgs').scrollHeight;
+}
+async function loadChat() {
+  const r = await api('/api/chat');
+  if (!r.error) renderChat(r);
+}
+$('chatspeak').setAttribute('aria-checked', String(stored('chatspeak', true)));
+$('chatspeak').addEventListener('click', () => {
+  const on = $('chatspeak').getAttribute('aria-checked') !== 'true';
+  $('chatspeak').setAttribute('aria-checked', String(on));
+  store('chatspeak', on);
+  $('chatsub').textContent = chatSub();
+});
+$('chatform').addEventListener('submit', async e => {
+  e.preventDefault();
+  const text = $('chatq').value.trim();
+  if (!text || $('chatsend').disabled) return;
+  const speak = $('chatspeak').getAttribute('aria-checked') === 'true';
+  $('chatq').value = '';
+  $('chatsend').disabled = true;
+  $('chatform').closest('.chat').classList.add('busy');
+  const shown = await api('/api/chat');
+  renderChat(shown.error ? { lines: [] } : shown, text);
+  const r = await api('/api/chat', { text, speak });
+  $('chatsend').disabled = false;
+  $('chatform').closest('.chat').classList.remove('busy');
+  if (r.error) { $('chatq').value = text; chatSig = ''; const now = await api('/api/chat'); renderChat(now.error ? { lines: [] } : now); const m = document.createElement('div'); m.className = 'm err'; m.textContent = r.error; $('msgs').append(m); return; }
+  renderChat(r);
+});
 
 // ---- start ----
 let started = false;

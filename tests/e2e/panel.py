@@ -288,6 +288,20 @@ try:
     saved = json.load(open(os.path.join(WORK, "access.json"))).get("ask", {})
     check(s == 200 and "error" in json.loads(body) and saved.get("talk") is True, "one bad field leaves everything as it was")
     check(req("POST", "/api/settings", {"talk": {"admin": True}}, A)[0] == 400, "unknown settings are refused")
+    # The chat on the home page: without keys the answer says so; empty and unknown are refused.
+    s, _, body = req("GET", "/api/chat", None, A); c = json.loads(body) if s == 200 else {}
+    check(s == 200 and c.get("lines") == [] and c.get("busy") is False and c.get("voice"), f"the chat starts empty ({body[:80]})")
+    s, _, body = req("POST", "/api/chat", {"text": "  сколько\u0007 лететь   до Луны?  ", "speak": False}, A)
+    lines = json.loads(body).get("lines", []) if s == 200 else []
+    check(len(lines) == 2 and (lines[0]["who"], lines[0]["text"]) == ("me", "сколько лететь до Луны?")
+          and lines[1]["who"] == "err" and "Ключ Gemini" in lines[1]["text"] and lines[1]["at"] > 0,
+          f"a question and why there is no answer ({lines})")
+    s, _, body = req("POST", "/api/chat", {"text": "   "}, A)
+    check(s == 200 and json.loads(body).get("error") == "пустой вопрос", "an empty question is refused")
+    check(req("POST", "/api/chat", {"text": "x", "admin": 1}, A)[0] == 400, "unknown chat fields are refused")
+    s, _, body = req("GET", "/api/station", None, A); tiles = json.loads(body) if s == 200 else {}
+    check(isinstance(tiles.get("hist"), list) and len(tiles["hist"]) >= 1 and all(k in tiles for k in ("own", "temp", "soundiya")),
+          f"the tiles' numbers come with their graph points ({str(tiles)[:160]})")
     # Time zone: the speaker's clock until one is chosen; a zone off the list is refused.
     s, _, body = req("GET", "/api/zone", None, A); z = json.loads(body) if s == 200 else {}
     check(s == 200 and z.get("zone") is None and any(o["id"] == "berlin" for o in z.get("zones", [])) and z.get("now"),

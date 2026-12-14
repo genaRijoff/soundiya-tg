@@ -41,6 +41,12 @@
     <symbol id="i-tg" viewBox="0 0 24 24"><path d="M21 4 3 11l6 2 2 6 3-4 5 4z"/><path d="M9 13l12-9"/></symbol>
     <symbol id="i-volume" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/></symbol>
     <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
+    <symbol id="i-ask" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.7A8 8 0 1 1 21 12z"/></symbol>
+    <symbol id="i-plug" viewBox="0 0 24 24"><path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12 20 4l-6 16-2.5-6.5z"/></symbol>
+    <symbol id="i-eq" viewBox="0 0 12 12"><rect fill="currentColor" stroke="none" x="0" y="5" width="3" height="7" rx="1"/><rect fill="currentColor" stroke="none" x="4.5" y="1" width="3" height="11" rx="1"/><rect fill="currentColor" stroke="none" x="9" y="3.5" width="3" height="8.5" rx="1"/></symbol>
     <symbol id="i-note" viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></symbol>
   </defs>
 </svg>
@@ -60,11 +66,14 @@
   <aside class="side">
     <div class="brand"><span class="logo" id="logo" aria-hidden="true"></span>soundiya<span class="ver" id="ver"></span></div>
     <nav class="nav" aria-label="Разделы">
-      <a href="#home" data-view="home"><svg class="ic"><use href="#i-music"/></svg>Главная</a>
+      <a href="#home" data-view="home"><svg class="ic"><use href="#i-home"/></svg>Главная</a>
+      <a href="#player" data-view="player"><svg class="ic"><use href="#i-music"/></svg>Плеер<svg class="eqs" id="naveq" hidden><use href="#i-eq"/></svg></a>
       <div class="side-h">Ассистент</div>
-      <a href="#gemini" data-view="gemini"><svg class="ic"><use href="#i-spark"/></svg><span class="navt">Gemini<small id="navagent">Витя и «узнай»</small></span></a>
+      <a href="#talk" data-view="talk"><svg class="ic"><use href="#i-user"/></svg><span class="navt"><span id="navname">Витя</span><small id="navtalk">разговор</small></span><i class="gdot" id="navtalkdot" hidden></i></a>
+      <a href="#ask" data-view="ask"><svg class="ic"><use href="#i-ask"/></svg>«Алиса, узнай»<i class="gdot" id="navaskdot" hidden></i></a>
       <div class="side-h">Колонка</div>
-      <a href="#station" data-view="station"><svg class="ic"><use href="#i-speaker"/></svg>Колонка и подключения</a>
+      <a href="#station" data-view="station"><svg class="ic"><use href="#i-speaker"/></svg>Колонка</a>
+      <a href="#connections" data-view="connections"><svg class="ic"><use href="#i-plug"/></svg>Подключения</a>
     </nav>
     <div class="spacer"></div>
     <button class="navbtn logout" type="button"><svg class="ic"><use href="#i-logout"/></svg>Выйти</button>
@@ -72,11 +81,57 @@
 
   <main class="view">
     <section class="page" id="page-home">
+      <header class="ph"><div class="ph-t"><h1>Главная</h1><p class="sub"><i class="dot" id="homedot" aria-hidden="true"></i><span id="homesub">Яндекс Станция Мини</span></p></div></header>
+      <div class="tiles jt" id="tiles">
+        <div class="tile" id="t-temp" hidden><span class="k">Температура</span><span class="n">–</span><span class="bar"><i></i></span><span class="c"></span><svg class="spark" viewBox="0 0 200 34" preserveAspectRatio="none" aria-hidden="true"><polygon/><polyline/></svg></div>
+        <div class="tile" id="t-mem"><span class="k">Память</span><span class="n">–</span><span class="bar"><i></i></span><span class="c"></span><svg class="spark" viewBox="0 0 200 34" preserveAspectRatio="none" aria-hidden="true"><polygon/><polyline/></svg></div>
+        <div class="tile" id="t-cpu"><span class="k">Процессор</span><span class="n">–</span><span class="bar"><i></i></span><span class="c"></span><svg class="spark" viewBox="0 0 200 34" preserveAspectRatio="none" aria-hidden="true"><polygon/><polyline/></svg></div>
+        <div class="tile" id="t-wifi"><span class="k">Wi‑Fi</span><span class="n">–</span><span class="bar"><i></i></span><span class="c"></span><svg class="spark" viewBox="0 0 200 34" preserveAspectRatio="none" aria-hidden="true"><polygon/><polyline/></svg></div>
+        <div class="tile" id="t-data"><span class="k">Свободно на /data</span><span class="n">–</span><span class="bar"><i></i></span><span class="c"></span></div>
+      </div>
+      <div class="jhome">
+        <section class="card chat" aria-label="Спросить Gemini">
+          <div class="chat-h"><span class="orb" aria-hidden="true"></span><span class="chat-t"><b>Спросить Gemini</b><small id="chatsub">ответит голосом колонки</small></span></div>
+          <div class="msgs" id="msgs" aria-live="polite"><div class="empty" id="chatempty">Спроси что-нибудь — ответ прозвучит из колонки или придёт сюда.</div></div>
+          <form class="composer" id="chatform" autocomplete="off">
+            <input type="text" id="chatq" maxlength="300" placeholder="Сообщение" aria-label="Вопрос" enterkeyhint="send">
+            <label class="say" title="Ответ голосом колонки"><button class="switch sm" type="button" role="switch" id="chatspeak" aria-checked="true" aria-label="Ответ на колонке"><i></i></button><span>на колонке</span></label>
+            <button class="play sm" type="submit" id="chatsend" aria-label="Спросить"><svg class="ic"><use href="#i-send"/></svg></button>
+          </form>
+        </section>
+        <div class="jrail">
+          <section class="card"><div class="card-h"><h2>Состояние</h2></div><dl class="about st" id="hstate"></dl></section>
+          <section class="card hp" id="hplayer" data-state="idle" aria-label="Сейчас играет">
+            <div class="hp-top">
+              <a class="hp-cover" href="#player" aria-label="Открыть плеер"><img id="hpcover" alt="" hidden><svg class="ic glyph"><use href="#i-note"/></svg></a>
+              <div class="hp-t"><span class="hp-src"><svg class="eqs"><use href="#i-eq"/></svg><span id="hpsrc"></span></span><b id="hptitle">Ничего не играет</b><small id="hpartist">Включи что-нибудь или скажи Алисе</small></div>
+            </div>
+            <div class="hp-prog"><span id="hppos">0:00</span><span class="bar"><i id="hpbar"></i></span><span id="hpdur">0:00</span></div>
+            <div class="controls">
+              <button class="icon" data-cmd="prev" type="button" title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-prev"/></svg></button>
+              <button class="play" id="hptoggle" data-cmd="toggle" type="button" title="Пауза / продолжить" aria-label="Пауза или продолжить"><svg class="ic"><use href="#i-play"/></svg></button>
+              <button class="icon" data-cmd="next" type="button" title="Следующий" aria-label="Следующий"><svg class="ic"><use href="#i-next"/></svg></button>
+              <button class="icon likeb" id="hplike" type="button" aria-pressed="false" aria-label="Нравится" title="Нравится" hidden><svg class="ic"><use href="#i-heart"/></svg></button>
+            </div>
+          </section>
+          <section class="card hvol" aria-label="Громкость колонки">
+            <div class="card-h"><h2>Громкость колонки</h2><small>Алиса и музыка</small></div>
+            <div class="hvol-row">
+              <div class="hvol-n"><b id="hvolval">–</b><small>из 10</small></div>
+              <button class="icon sm" id="hvoldown" type="button" aria-label="Тише"><svg class="ic"><use href="#i-minus"/></svg></button>
+              <input type="range" id="hvolrange" min="0" max="10" step="1" value="5" aria-label="Громкость, 0–10">
+              <button class="icon sm" id="hvolup" type="button" aria-label="Громче"><svg class="ic"><use href="#i-plus"/></svg></button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </section>
+
+    <section class="page" id="page-player">
       <div class="home">
         <div class="browse">
           <header class="ph">
-            <div class="ph-t"><h1>Главная</h1></div>
-            <a class="statusline" href="#station" id="homestatus"><i class="dot" aria-hidden="true"></i><span>колонка</span></a>
+            <div class="ph-t"><h1>Плеер</h1></div>
           </header>
           <nav class="srcswitch" id="srcswitch" aria-label="Источник">
             <button type="button" data-src="sc"><svg class="ic"><use href="#i-cloud"/></svg>SoundCloud</button>
@@ -136,7 +191,7 @@
             </section>
             <div class="card notice" id="ytout" hidden>
               <p>Лайки, подписки, рекомендации, история и плейлисты появятся после входа в YouTube.</p>
-              <a class="btn sm" href="#station">Войти в YouTube</a>
+              <a class="btn sm" href="#connections">Войти в YouTube</a>
             </div>
             <div id="ytin" hidden>
               <section class="card shelfbox" id="ytplbox">
@@ -207,15 +262,14 @@
           <div class="msg" id="actmsg"></div>
         </section>
 
-        <a class="card mstatus" href="#station" id="deskstatus"><span>Память <b id="ds-mem">–</b></span><span>CPU <b id="ds-cpu">–</b></span><span>Wi‑Fi <b id="ds-wifi">–</b></span><span>/data <b id="ds-data">–</b></span></a>
         </div>
       </div>
     </section>
 
-    <section class="page" id="page-gemini">
-      <header class="ph"><div class="ph-t"><h1>Gemini</h1><p class="sub" id="gsub">Разговор и «Алиса, узнай»</p></div></header>
-      <div class="msg" id="gload"></div>
-      <form id="gform" autocomplete="off" hidden>
+    <section class="page" id="page-talk">
+      <header class="ph"><div class="ph-t"><h1 id="talkh1">Витя</h1><p class="sub gsub">Разговор с Gemini</p></div></header>
+      <div class="msg gload"></div>
+      <form class="gform" autocomplete="off" hidden>
         <section class="card">
           <div class="card-h"><h2 id="talktitle">Разговор с Витей</h2><button class="switch" type="button" role="switch" id="talkon" aria-checked="false" aria-label="Разговор включён"><i></i></button></div>
           <p class="note top" id="talkhint">«Алиса, позови Витю» — и дальше можно говорить без «Алиса».</p>
@@ -251,6 +305,18 @@
           </div>
         </section>
 
+        <div class="savebar">
+          <button class="btn acc gsave" type="submit">Сохранить</button>
+          <button class="btn greset" type="button">Отменить</button>
+          <span class="msg gmsg"></span>
+        </div>
+      </form>
+    </section>
+
+    <section class="page" id="page-ask">
+      <header class="ph"><div class="ph-t"><h1>«Алиса, узнай»</h1><p class="sub gsub">Вопросы к Gemini голосом</p></div></header>
+      <div class="msg gload"></div>
+      <form class="gform" autocomplete="off" hidden>
         <section class="card">
           <div class="card-h"><h2>«Алиса, узнай»</h2><button class="switch" type="button" role="switch" id="askon" aria-checked="false" aria-label="«Алиса, узнай» включено"><i></i></button></div>
           <p class="note top">«Алиса, узнай, …» — отвечает Gemini. Погоду, курсы и новости по-прежнему отвечает Алиса.</p>
@@ -264,24 +330,29 @@
           </div>
         </section>
 
-        <div class="savebar" id="savebar">
-          <button class="btn acc" type="submit" id="gsave">Сохранить</button>
-          <button class="btn" type="button" id="greset">Отменить</button>
-          <span class="msg" id="gmsg"></span>
+        <div class="savebar">
+          <button class="btn acc gsave" type="submit">Сохранить</button>
+          <button class="btn greset" type="button">Отменить</button>
+          <span class="msg gmsg"></span>
         </div>
       </form>
     </section>
 
     <section class="page" id="page-station">
       <header class="ph"><div class="ph-t"><h1>Колонка</h1><p class="sub"><i class="dot" id="statusdot" aria-hidden="true"></i><span id="status">Яндекс Станция Мини</span></p></div></header>
-      <div class="tiles" id="tiles">
-        <div class="tile" id="t-mem"><span class="k">Память</span><span class="n">–</span><span class="bar"><i></i></span><span class="c"></span></div>
-        <div class="tile" id="t-cpu"><span class="k">Процессор</span><span class="n">–</span><span class="bar"><i></i></span><span class="c"></span></div>
-        <div class="tile" id="t-wifi"><span class="k">Wi‑Fi</span><span class="n">–</span><span class="bar"><i></i></span><span class="c"></span></div>
-        <div class="tile" id="t-data"><span class="k">Свободно на /data</span><span class="n">–</span><span class="bar"><i></i></span><span class="c"></span></div>
-      </div>
-      <h2 class="h2">Подключения</h2>
-      <p class="note top2">Ключи и пароли хранятся только на колонке и в браузер не отдаются.</p>
+      <section class="card tzcard">
+        <div class="card-h"><h2>Время</h2></div>
+        <label class="f"><span>Часовой пояс</span><select id="tzsel"></select></label>
+        <p class="hint" id="tznow"></p>
+        <div class="msg" id="tzmsg"></div>
+      </section>
+      <section class="card"><div class="card-h"><h2>Колонка</h2></div><dl class="about" id="about"></dl></section>
+      <p class="note">PIN меняется в Telegram: /admin → «🔑 Новый PIN» — после этого все браузеры выходят. Панель открывается только из домашней сети.</p>
+      <button class="btn logout" type="button"><svg class="ic"><use href="#i-logout"/></svg>Выйти из панели</button>
+    </section>
+
+    <section class="page" id="page-connections">
+      <header class="ph"><div class="ph-t"><h1>Подключения</h1><p class="sub">Ключи и пароли хранятся только на колонке и в браузер не отдаются</p></div></header>
       <div class="conns">
         <section class="card conn">
           <div class="conn-h"><span class="badge"><svg class="ic"><use href="#i-cloud"/></svg></span><b>SoundCloud</b></div>
@@ -310,15 +381,6 @@
           <span class="state" id="c-bot">–</span>
         </section>
       </div>
-      <section class="card tzcard">
-        <div class="card-h"><h2>Время</h2></div>
-        <label class="f"><span>Часовой пояс</span><select id="tzsel"></select></label>
-        <p class="hint" id="tznow"></p>
-        <div class="msg" id="tzmsg"></div>
-      </section>
-      <section class="card"><div class="card-h"><h2>Колонка</h2></div><dl class="about" id="about"></dl></section>
-      <p class="note">PIN меняется в Telegram: /admin → «🔑 Новый PIN» — после этого все браузеры выходят. Панель открывается только из домашней сети.</p>
-      <button class="btn logout" type="button"><svg class="ic"><use href="#i-logout"/></svg>Выйти из панели</button>
     </section>
   </main>
 
@@ -332,10 +394,17 @@
     <span class="mini-bar"><i id="miniprogress"></i></span>
   </div>
 
+  <div class="moremenu" id="moremenu" hidden>
+    <a href="#ask"><svg class="ic"><use href="#i-ask"/></svg>«Алиса, узнай»</a>
+    <a href="#connections"><svg class="ic"><use href="#i-plug"/></svg>Подключения</a>
+    <button class="logout" type="button"><svg class="ic"><use href="#i-logout"/></svg>Выйти</button>
+  </div>
   <nav class="tabs" aria-label="Разделы">
-    <a href="#home" data-tab="home"><svg class="ic"><use href="#i-music"/></svg><span>Главная</span></a>
-    <a href="#gemini" data-tab="gemini"><svg class="ic"><use href="#i-spark"/></svg><span>Gemini</span></a>
-    <a href="#station" data-tab="station"><svg class="ic"><use href="#i-speaker"/></svg><span>Колонка</span></a>
+    <a href="#home" data-tab="home"><svg class="ic"><use href="#i-home"/></svg><span>Главная</span></a>
+    <a href="#player" data-tab="player"><svg class="ic"><use href="#i-music"/></svg><span>Плеер</span></a>
+    <a href="#talk" data-tab="talk ask"><svg class="ic"><use href="#i-user"/></svg><span>Ассистент</span></a>
+    <a href="#station" data-tab="station connections"><svg class="ic"><use href="#i-speaker"/></svg><span>Колонка</span></a>
+    <button type="button" id="morebtn" aria-expanded="false"><svg class="ic"><use href="#i-more"/></svg><span>Ещё</span></button>
   </nav>
 </div>
 <script src="/app.js"></script>

@@ -1,8 +1,10 @@
-//! The speaker's own numbers for the panel's tiles: memory, processor, Wi‑Fi, free space on
-//! `/data`, time since start. Read from `/proc` when the page asks; whatever cannot be read
-//! (another kernel, no Wi‑Fi statistics) is left out rather than guessed.
+//! The speaker's own numbers for the panel's tiles: memory, processor, Wi‑Fi, temperature,
+//! free space on `/data`, time since start. Read from `/proc` and `/sys` when the page asks,
+//! and every `SAMPLE_EVERY` for the graphs (kept in memory only, a day of them); whatever
+//! cannot be read (another kernel, no Wi‑Fi statistics, no sensor) is left out, not guessed.
 use serde::Serialize;
 use std::{
+    collections::VecDeque,
     sync::Mutex,
     time::{Duration, Instant},
 };
@@ -13,6 +15,11 @@ const DATA: &str = "/data";
 /// A processor sample older than this says nothing about now: two fresh ones are taken.
 const SAMPLE_FRESH: Duration = Duration::from_secs(60);
 const SAMPLE_GAP: Duration = Duration::from_millis(300);
+/// The graphs take a point this often, and keep a day of them.
+pub const SAMPLE_EVERY: Duration = Duration::from_secs(30);
+const HISTORY: usize = 2880;
+/// soundiya's process name, for its share of the processor.
+const SOUNDIYA: &str = "soundiya";
 
 #[derive(Serialize, Debug, Default, PartialEq)]
 pub struct Stats {
@@ -21,6 +28,10 @@ pub struct Stats {
     pub mem_total: Option<u64>,
     /// Processor load since the last look, %.
     pub cpu: Option<u8>,
+    /// The part of it soundiya and this bot took, %.
+    pub own: Option<u8>,
+    /// The processor's temperature, °C.
+    pub temp: Option<f32>,
     /// Wi‑Fi signal, dBm.
     pub wifi: Option<i32>,
     /// Free and total space on `/data`, MB.
@@ -39,10 +50,32 @@ struct CpuTimes {
     idle: u64,
 }
 
-/// Keeps the last processor sample: the load is the change since then.
+/// One point of the graphs.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
+pub struct Point {
+    /// Unix time, seconds.
+    pub at: u64,
+    pub cpu: Option<u8>,
+    /// Memory in use, % of all.
+    pub mem: Option<u8>,
+    pub wifi: Option<i32>,
+    pub temp: Option<f32>,
+}
+
+/// A processor sample: the machine's ticks, and those of soundiya and this bot.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CpuSample {
+    times: CpuTimes,
+    own: Option<u64>,
+}
+
+/// Keeps the last processor sample (the load is the change since then) and the graphs' points.
 #[derive(Default)]
 pub struct Sampler {
-    last: Mutex<Option<(Instant, CpuTimes)>>,
+    last: Mutex<Option<(Instant, CpuSample)>>,
+    history: Mutex<VecDeque<Point>>,
+    /// soundiya's process id, as last found.
+    soundiya: Mutex<Option<u32>>,
 }
 
 impl Sampler {
@@ -51,10 +84,13 @@ impl Sampler {
             .and_then(|t| memory(&t))
             .unzip();
         let (data_free, data_total) = space(DATA).unzip();
+        let (cpu, own) = self.cpu().await;
         Stats {
             mem_used,
             mem_total,
-            cpu: self.cpu().await,
+            cpu,
+            own,
+            temp: temperature(),
             wifi: read("/proc/net/wireless").and_then(|t| wifi_level(&t)),
             data_free,
             data_total,
@@ -63,25 +99,157 @@ impl Sampler {
         }
     }
 
-    async fn cpu(&self) -> Option<u8> {
-        let sample = || read("/proc/stat").and_then(|t| cpu_times(&t));
+    /// Takes a point for the graphs.
+    pub async fn sample(&self) {
+        let stats = self.read().await;
+        self.note(&stats);
+    }
+
+    /// Keeps `stats` as a point for the graphs, unless one was taken within `SAMPLE_EVERY`.
+    pub fn note(&self, stats: &Stats) {
+        let now = crate::ask::clock::now();
+        let recent = self
+            .history
+            .lock()
+            .unwrap()
+            .back()
+            .is_some_and(|last| now < last.at + SAMPLE_EVERY.as_secs());
+        if recent {
+            return;
+        }
+        let mem = stats
+            .mem_used
+            .zip(stats.mem_total)
+            .filter(|&(_, total)| total > 0)
+            .map(|(used, total)| (used * 100 / total).min(100) as u8);
+        let point = Point {
+            at: now,
+            cpu: stats.cpu,
+            mem,
+            wifi: stats.wifi,
+            temp: stats.temp,
+        };
+        let mut history = self.history.lock().unwrap();
+        if history.len() == HISTORY {
+            history.pop_front();
+        }
+        history.push_back(point);
+    }
+
+    /// The last `n` points, oldest first.
+    pub fn recent(&self, n: usize) -> Vec<Point> {
+        let history = self.history.lock().unwrap();
+        history
+            .iter()
+            .skip(history.len().saturating_sub(n))
+            .copied()
+            .collect()
+    }
+
+    fn sample_now(&self) -> Option<CpuSample> {
+        let times = read("/proc/stat").and_then(|t| cpu_times(&t))?;
+        Some(CpuSample {
+            times,
+            own: self.own_ticks(),
+        })
+    }
+
+    /// The processor load since the last sample, and soundiya's and this bot's part of it.
+    async fn cpu(&self) -> (Option<u8>, Option<u8>) {
         let fresh = self
             .last
             .lock()
             .unwrap()
             .filter(|(at, _)| at.elapsed() < SAMPLE_FRESH);
         let before = match fresh {
-            Some((_, times)) => times,
+            Some((_, sample)) => sample,
             None => {
-                let first = sample()?;
+                let Some(first) = self.sample_now() else {
+                    return (None, None);
+                };
                 tokio::time::sleep(SAMPLE_GAP).await;
                 first
             }
         };
-        let now = sample()?;
+        let Some(now) = self.sample_now() else {
+            return (None, None);
+        };
         *self.last.lock().unwrap() = Some((Instant::now(), now));
-        cpu_load(before, now)
+        let own = before.own.zip(now.own).and_then(|(b, n)| {
+            share(
+                n.checked_sub(b)?,
+                now.times.total.checked_sub(before.times.total)?,
+            )
+        });
+        (cpu_load(before.times, now.times), own)
     }
+
+    /// Ticks spent by soundiya and this bot; `None` when this bot's cannot be read.
+    fn own_ticks(&self) -> Option<u64> {
+        let bot = read("/proc/self/stat").and_then(|t| process_ticks(&t))?;
+        let mut pid = self.soundiya.lock().unwrap();
+        let ticks = |p: u32| {
+            let named = read(&format!("/proc/{p}/comm")).is_some_and(|c| c.trim() == SOUNDIYA);
+            named
+                .then(|| read(&format!("/proc/{p}/stat")).and_then(|t| process_ticks(&t)))
+                .flatten()
+        };
+        let soundiya = match pid.and_then(ticks) {
+            Some(t) => Some(t),
+            None => {
+                *pid = find_process(SOUNDIYA);
+                pid.and_then(ticks)
+            }
+        };
+        Some(bot + soundiya.unwrap_or(0))
+    }
+}
+
+/// `part` ticks of `total`, %.
+fn share(part: u64, total: u64) -> Option<u8> {
+    (total > 0).then(|| (part * 100 / total).min(100) as u8)
+}
+
+/// The process with this name (`/proc/<pid>/comm`), if one runs.
+fn find_process(name: &str) -> Option<u32> {
+    std::fs::read_dir("/proc")
+        .ok()?
+        .flatten()
+        .find_map(|entry| {
+            let pid: u32 = entry.file_name().to_str()?.parse().ok()?;
+            let comm = read(&format!("/proc/{pid}/comm"))?;
+            (comm.trim() == name).then_some(pid)
+        })
+}
+
+/// `/proc/<pid>/stat`: user and system ticks (fields 14 and 15; the name in brackets may hold
+/// spaces, so they are counted after its closing bracket).
+fn process_ticks(text: &str) -> Option<u64> {
+    let rest = &text[text.rfind(')')? + 1..];
+    let fields: Vec<&str> = rest.split_whitespace().collect();
+    let user: u64 = fields.get(11)?.parse().ok()?;
+    let system: u64 = fields.get(12)?.parse().ok()?;
+    Some(user + system)
+}
+
+/// The first thermal zone that reads, °C.
+fn temperature() -> Option<f32> {
+    (0..4).find_map(|zone| {
+        read(&format!("/sys/class/thermal/thermal_zone{zone}/temp")).and_then(|t| celsius(&t))
+    })
+}
+
+/// "52000" (millidegrees, as most kernels give it) or "52" → 52.0; nonsense → none.
+fn celsius(text: &str) -> Option<f32> {
+    let value: f32 = text.trim().parse().ok()?;
+    let degrees = if value.abs() >= 1000.0 {
+        value / 1000.0
+    } else {
+        value
+    };
+    (-40.0..=150.0)
+        .contains(&degrees)
+        .then(|| (degrees * 10.0).round() / 10.0)
 }
 
 fn read(path: &str) -> Option<String> {
@@ -199,6 +367,52 @@ mod tests {
         assert_eq!(wifi_level(&format!("{head} wlan0: 0000   0.  0.  0  0 0 0 0 0 0\n")), None);
         assert_eq!(wifi_level(head), None);
         assert_eq!(wifi_level(""), None);
+    }
+
+    #[test]
+    fn temperatures_and_process_ticks() {
+        assert_eq!(celsius("52000\n"), Some(52.0));
+        assert_eq!(celsius("48250"), Some(48.3));
+        assert_eq!(celsius("61"), Some(61.0));
+        assert_eq!(celsius("-273000"), None);
+        assert_eq!(celsius("hot"), None);
+        let stat =
+            "1234 (sound iya) S 1 1234 1234 0 -1 4194560 500 0 0 0 150 50 0 0 20 0 9 0 100 1 2";
+        assert_eq!(process_ticks(stat), Some(200));
+        assert_eq!(process_ticks("1 (x) S 1"), None);
+        assert_eq!(share(5, 200), Some(2));
+        assert_eq!(share(5, 0), None);
+        // This test's own process can be read.
+        assert!(
+            read("/proc/self/stat")
+                .and_then(|t| process_ticks(&t))
+                .is_some()
+        );
+    }
+
+    #[tokio::test]
+    async fn the_graphs_keep_a_point_per_period() {
+        let sampler = Sampler::default();
+        sampler.sample().await;
+        // Another look within the period adds nothing.
+        sampler.sample().await;
+        assert_eq!(sampler.recent(40).len(), 1);
+        // One taken a period ago: the next look adds a point.
+        sampler.history.lock().unwrap()[0].at -= SAMPLE_EVERY.as_secs();
+        let stats = sampler.read().await;
+        sampler.note(&stats);
+        let points = sampler.recent(40);
+        assert_eq!(points.len(), 2);
+        assert!(points[0].at < points[1].at);
+        assert_eq!(sampler.recent(1), points[1..]);
+        // A day of them at most.
+        for _ in 0..HISTORY {
+            if let Some(last) = sampler.history.lock().unwrap().back_mut() {
+                last.at -= SAMPLE_EVERY.as_secs();
+            }
+            sampler.note(&stats);
+        }
+        assert_eq!(sampler.recent(usize::MAX).len(), HISTORY);
     }
 
     #[test]

@@ -935,15 +935,23 @@ impl Asker {
             self.answer_in_voice(question, &speech, self.recent(), warm)
                 .await
         };
-        match &outcome {
-            Outcome::Spoken { words, model } => {
-                eprintln!(
-                    "ask: answered by {model} in {:.1} s",
-                    started.elapsed().as_secs_f32()
-                );
-                self.remember(question, words);
-            }
-            Outcome::Text { text, model } => {
+        self.settle(question, started, &outcome);
+        outcome
+    }
+
+    /// Answers `question` in text only, nothing said aloud (the panel's chat with the speaker
+    /// kept silent): the quick text models, as for Alice's voice.
+    pub async fn answer_text(&self, question: &str) -> Outcome {
+        let started = Instant::now();
+        let outcome = self.answer_in_text(question).await;
+        self.settle(question, started, &outcome);
+        outcome
+    }
+
+    /// Logs an answer and keeps it for a follow-up question.
+    fn settle(&self, question: &str, started: Instant, outcome: &Outcome) {
+        match outcome {
+            Outcome::Spoken { words: text, model } | Outcome::Text { text, model } => {
                 eprintln!(
                     "ask: answered by {model} in {:.1} s",
                     started.elapsed().as_secs_f32()
@@ -952,7 +960,6 @@ impl Asker {
             }
             Outcome::Failed { why, .. } => eprintln!("ask: no answer: {why:?}"),
         }
-        outcome
     }
 
     async fn answer_in_text(&self, question: &str) -> Outcome {

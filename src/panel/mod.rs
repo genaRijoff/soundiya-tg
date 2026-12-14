@@ -11,9 +11,12 @@ use crate::{bot::Bot, soundiya::Entry};
 use auth::Login;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     net::{IpAddr, SocketAddr},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use tokio::{
@@ -43,6 +46,29 @@ const CACHE_FOR: Duration = Duration::from_secs(5 * 60);
 const QUEUE: usize = 25;
 /// How often the server checks that the owner still wants it on.
 const CHECK_EVERY: Duration = Duration::from_secs(2);
+/// The panel's chat keeps this many lines; a question is at most this long.
+const CHAT_LINES: usize = 40;
+const CHAT_CHARS: usize = 300;
+/// soundiya's version is asked again after this long (it runs its binary).
+const SOUNDIYA_VERSION_FOR: Duration = Duration::from_secs(10 * 60);
+/// Points of the tiles' small graphs.
+const SPARK_POINTS: usize = 40;
+
+/// A line of the panel's chat: the owner's question, the answer, or why there is none.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+struct ChatLine {
+    /// "me", "ai" or "err".
+    who: &'static str,
+    text: String,
+    /// Unix time, seconds.
+    at: u64,
+    /// How long the answer took, ms.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ms: Option<u64>,
+    /// Said aloud on the speaker.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    voiced: bool,
+}
 
 /// What the panel keeps between requests.
 pub struct Panel {
@@ -56,6 +82,11 @@ pub struct Panel {
     listings: Semaphore,
     /// The speaker's numbers for the tiles.
     station: station::Sampler,
+    /// The chat on the home page, and whether a question is being answered.
+    chat: Mutex<VecDeque<ChatLine>>,
+    asking: AtomicBool,
+    /// soundiya's version as last asked, and when.
+    soundiya_version: Mutex<Option<(Instant, Option<String>)>>,
     port: u16,
 }
 
@@ -68,6 +99,9 @@ impl Panel {
             likes_asked: Mutex::default(),
             listings: Semaphore::new(2),
             station: station::Sampler::default(),
+            chat: Mutex::default(),
+            asking: AtomicBool::new(false),
+            soundiya_version: Mutex::default(),
             port,
         }
     }
@@ -87,6 +121,15 @@ impl Panel {
 
 /// Runs while the owner keeps the panel on; stops listening when it is turned off.
 pub async fn serve(bot: Arc<Bot>) {
+    let sampling = bot.clone();
+    tokio::spawn(async move {
+        loop {
+            if sampling.panel_on() {
+                sampling.panel().station.sample().await;
+            }
+            tokio::time::sleep(station::SAMPLE_EVERY).await;
+        }
+    });
     let slots = Arc::new(Semaphore::new(CONNECTIONS));
     let mut warned = false;
     loop {
@@ -295,10 +338,12 @@ async fn route(bot: &Arc<Bot>, request: &http::Request, body: &[u8], peer: IpAdd
             Ok(action) => youtube_action(bot, action).await,
             Err(_) => error("400 Bad Request", "непонятная команда"),
         },
-        ("GET", "/api/station") => json(
-            "200 OK",
-            &serde_json::to_string(&panel.station.read().await).unwrap_or_default(),
-        ),
+        ("GET", "/api/station") => json("200 OK", &station_view(bot).await.to_string()),
+        ("GET", "/api/chat") => json("200 OK", &chat_view(bot).to_string()),
+        ("POST", "/api/chat") => match serde_json::from_slice::<Ask>(body) {
+            Ok(ask) => chat_ask(bot, ask).await,
+            Err(_) => error("400 Bad Request", "непонятный вопрос"),
+        },
         ("GET", "/api/state") => match bot.player().await {
             Ok(state) => json("200 OK", &page_state(&state, liked_now(bot, &state))),
             Err(e) => error("503 Service Unavailable", &e),
@@ -479,6 +524,117 @@ fn gemini_view(bot: &Bot) -> String {
 #[serde(deny_unknown_fields)]
 struct VoiceTest {
     agent: bool,
+}
+
+/// The tiles' numbers, their small graphs, and soundiya's version.
+async fn station_view(bot: &Bot) -> serde_json::Value {
+    let panel = bot.panel();
+    let stats = panel.station.read().await;
+    panel.station.note(&stats);
+    let mut view = serde_json::to_value(&stats).unwrap_or_default();
+    view["hist"] = serde_json::to_value(panel.station.recent(SPARK_POINTS)).unwrap_or_default();
+    let cached = panel
+        .soundiya_version
+        .lock()
+        .unwrap()
+        .clone()
+        .filter(|(at, _)| at.elapsed() < SOUNDIYA_VERSION_FOR);
+    let version = match cached {
+        Some((_, version)) => version,
+        None => {
+            let version = bot.soundiya_version().await;
+            *panel.soundiya_version.lock().unwrap() = Some((Instant::now(), version.clone()));
+            version
+        }
+    };
+    view["soundiya"] = serde_json::to_value(version).unwrap_or_default();
+    view
+}
+
+/// A question typed in the chat; `speak`: the answer is said aloud on the speaker.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Ask {
+    text: String,
+    #[serde(default)]
+    speak: bool,
+}
+
+/// The question as it goes to Gemini: one line, no control characters, at most `CHAT_CHARS`.
+fn clean_question(text: &str) -> Option<String> {
+    let plain: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let question: String = plain
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(CHAT_CHARS)
+        .collect();
+    (!question.is_empty()).then_some(question)
+}
+
+fn chat_view(bot: &Bot) -> serde_json::Value {
+    let panel = bot.panel();
+    serde_json::json!({
+        "lines": panel.chat.lock().unwrap().iter().collect::<Vec<_>>(),
+        "busy": panel.asking.load(Ordering::Acquire),
+        "voice": bot.ask_voice_name(),
+    })
+}
+
+fn chat_push(panel: &Panel, line: ChatLine) {
+    let mut chat = panel.chat.lock().unwrap();
+    if chat.len() == CHAT_LINES {
+        chat.pop_front();
+    }
+    chat.push_back(line);
+}
+
+/// Answers a question from the chat, one at a time.
+async fn chat_ask(bot: &Bot, ask: Ask) -> Vec<u8> {
+    let Some(question) = clean_question(&ask.text) else {
+        return error("200 OK", "пустой вопрос");
+    };
+    let panel = bot.panel();
+    if panel.asking.swap(true, Ordering::AcqRel) {
+        return error("200 OK", "ещё отвечаю на прошлый вопрос");
+    }
+    let now = crate::ask::clock::now;
+    chat_push(
+        panel,
+        ChatLine {
+            who: "me",
+            text: question.clone(),
+            at: now(),
+            ms: None,
+            voiced: false,
+        },
+    );
+    let started = Instant::now();
+    let answer = bot.panel_question(&question, ask.speak).await;
+    let ms = Some(started.elapsed().as_millis() as u64);
+    let line = match answer {
+        Ok(text) => ChatLine {
+            who: "ai",
+            text,
+            at: now(),
+            ms,
+            voiced: ask.speak,
+        },
+        Err(why) => ChatLine {
+            who: "err",
+            text: why,
+            at: now(),
+            ms,
+            voiced: false,
+        },
+    };
+    chat_push(panel, line);
+    panel.asking.store(false, Ordering::Release);
+    json("200 OK", &chat_view(bot).to_string())
 }
 
 /// A time zone from `clock::ZONES`, or `null` for the speaker's own clock.
@@ -1075,6 +1231,19 @@ fn shuffle<T>(items: &mut [T]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chat_questions_are_one_clean_line() {
+        assert_eq!(
+            clean_question("  сколько\u{7} лететь\n\nдо   Луны?  ").as_deref(),
+            Some("сколько лететь до Луны?")
+        );
+        assert_eq!(clean_question(" \t\n"), None);
+        assert_eq!(
+            clean_question(&"я".repeat(500)).unwrap().chars().count(),
+            CHAT_CHARS
+        );
+    }
 
     #[test]
     fn covers_and_pages_only_from_soundcloud_and_youtube() {
