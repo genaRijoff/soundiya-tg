@@ -255,6 +255,19 @@ input::placeholder { color: var(--fg3); }
 .hvol-n { min-width: 54px; } .hvol-n b { display: block; font-size: 36px; line-height: 38px; } .hvol-n small { color: var(--fg3); font-size: 12px; }
 .hvol input[type=range] { flex: 1; min-width: 0; accent-color: var(--acc); }
 .moremenu { display: none; }
+.navcnt { margin-left: auto; color: var(--fg3); font-size: 11.5px; font-weight: 600; }
+.keyscard { margin-top: 16px; }
+.keys { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 6px; }
+.keys li { display: flex; align-items: center; gap: 12px; padding: 8px 10px 8px 12px; border-radius: 10px; background: var(--bg0); border: 1px solid var(--line); min-width: 0; }
+.keys li.empty { background: none; border: 0; padding: 4px 0; }
+.keys code { font: 600 13px var(--mono); flex: none; }
+.keys .state { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.keydel { flex: none; color: var(--fg2); }
+.keydel.sure { width: auto; padding: 0 10px; border-radius: 15px; color: var(--bad); background: rgb(255 138 128 / .12); font-size: 12.5px; font-weight: 700; }
+.keyadd { display: flex; gap: 10px; }
+.keyadd input { flex: 1; min-width: 0; height: 40px; border-radius: 10px; border: 1px solid var(--line2); background: var(--bg0); padding: 0 12px; color: var(--fg); font: 13px var(--mono); }
+.keyadd input:focus { outline: none; border-color: var(--acc); }
+.keyscard .hint { color: var(--fg2); font-size: 12.5px; line-height: 1.5; margin: 10px 0 0; }
 .np-sheet { display: none; }
 .h2 { font-size: 18px; line-height: 24px; margin: 26px 0 4px; }
 .note.top2 { margin: 0 0 12px; }

@@ -350,6 +350,62 @@ impl Bot {
         }
     }
 
+    /// Checks a Gemini key with Google and saves it (`from`: where it came, for the log). Where
+    /// it went and the verdict ("Google принял", or that the check could not be made); why
+    /// not, when Google refused it or it is not a key.
+    pub async fn add_gemini_key(
+        &self,
+        key: &str,
+        from: &str,
+    ) -> Result<(crate::ask::keys::Added, String), String> {
+        use crate::ask::{gemini::Failure, keys};
+        let key = key.trim();
+        if !keys::valid_key(key) {
+            return Err("это не похоже на ключ Gemini (AIza… из Google AI Studio)".into());
+        }
+        let mask = keys::mask(key);
+        let verdict = match self.ask.check(key).await {
+            Ok(()) => "Google принял".to_owned(),
+            Err(Failure::Passing(detail)) => {
+                format!("проверить у Google не удалось ({detail}), сохранил как есть")
+            }
+            Err(failure) => {
+                return Err(format!(
+                    "Google не принял ключ {mask}: {}",
+                    failure.detail()
+                ));
+            }
+        };
+        let added = keys::add(self.ask.keys_path(), key)?;
+        if matches!(added, keys::Added::New(_)) {
+            eprintln!("ask: key {mask} added in {from}");
+        }
+        Ok((added, verdict))
+    }
+
+    /// Removes Gemini key number `number` (from 1); its mask.
+    pub fn remove_gemini_key(&self, number: usize) -> Result<String, String> {
+        let mask = crate::ask::keys::remove(self.ask.keys_path(), number)?;
+        eprintln!("ask: key {mask} removed on the panel");
+        Ok(mask)
+    }
+
+    /// Asks Google about every Gemini key (nothing is spent): each key's mask and verdict.
+    pub async fn check_gemini_keys(&self) -> Result<Vec<(String, Result<(), String>)>, String> {
+        let keys = crate::ask::keys::load(self.ask.keys_path())?;
+        let mut verdicts = Vec::with_capacity(keys.len());
+        for key in &keys {
+            let verdict = self.ask.check(key).await.map_err(|f| f.detail().to_owned());
+            verdicts.push((crate::ask::keys::mask(key), verdict));
+        }
+        Ok(verdicts)
+    }
+
+    /// The Gemini keys as the panel shows them: masks and pauses, never the keys.
+    pub fn gemini_key_statuses(&self) -> (Vec<crate::ask::keys::KeyStatus>, Option<String>) {
+        self.ask.pool.status()
+    }
+
     /// The voice "узнай" answers in, as the owner knows it ("Подкастер", "Алиса").
     pub fn ask_voice_name(&self) -> String {
         crate::ask::voice_name(&self.ask_settings().voice)
@@ -1067,32 +1123,15 @@ impl Bot {
             )
         } else {
             let mask = view::esc(&crate::ask::keys::mask(key));
-            let verdict = match self.ask.check(key).await {
-                Ok(()) => Ok("Google принял".to_owned()),
-                Err(crate::ask::gemini::Failure::Passing(detail)) => Ok(format!(
-                    "проверить у Google не удалось ({}), сохранил как есть",
-                    view::esc(&detail)
-                )),
-                Err(failure) => Err(format!(
-                    "❌ Google не принял ключ {mask}: {}",
-                    view::esc(failure.detail())
-                )),
-            };
-            match verdict.and_then(|verdict| {
-                crate::ask::keys::add(self.ask.keys_path(), key)
-                    .map(|added| (added, verdict))
-                    .map_err(|e| format!("⚠️ {}", view::esc(&e)))
-            }) {
-                Ok((crate::ask::keys::Added::New(n), verdict)) => {
-                    eprintln!("ask: key {mask} added in Telegram");
-                    format!(
-                        "✅ Ключ №{n} <code>{mask}</code> сохранён, {verdict}. Бот возьмёт его сам.{note}"
-                    )
-                }
+            match self.add_gemini_key(key, "Telegram").await {
+                Ok((crate::ask::keys::Added::New(n), verdict)) => format!(
+                    "✅ Ключ №{n} <code>{mask}</code> сохранён, {}. Бот возьмёт его сам.{note}",
+                    view::esc(&verdict)
+                ),
                 Ok((crate::ask::keys::Added::Already(n), _)) => {
                     format!("Этот ключ уже есть: №{n} <code>{mask}</code>.{note}")
                 }
-                Err(text) => text + &note,
+                Err(e) => format!("❌ {}{note}", view::esc(&e)),
             }
         };
         let keyboard = (role == Role::Owner).then_some(back);

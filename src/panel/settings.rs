@@ -96,6 +96,32 @@ pub fn apply(settings: &mut Settings, change: &Change) -> Result<(), String> {
     Ok(())
 }
 
+/// What holds a key back, for the panel: "ok", "paused" or "bad", and in words.
+pub fn key_state(key: &ask::keys::KeyStatus, offset: i64) -> (&'static str, String) {
+    use ask::keys::Limit;
+    let until = |t: u64| {
+        if t == u64::MAX {
+            String::new()
+        } else {
+            format!(" до {}", ask::clock::local_clock(t, offset))
+        }
+    };
+    match key.paused {
+        Some((Limit::Invalid, _)) => ("bad", "ключ не принят Google".into()),
+        Some((Limit::Denied, t)) => ("bad", format!("доступ запрещён{}", until(t))),
+        Some((limit, t)) => ("paused", format!("{}{}", limit.text(), until(t))),
+        None if key.models.is_empty() => ("ok", "работает".into()),
+        None => {
+            let models: Vec<String> = key
+                .models
+                .iter()
+                .map(|(model, limit, t)| format!("{model}: {}{}", limit.text(), until(*t)))
+                .collect();
+            ("ok", format!("работает · {}", models.join(", ")))
+        }
+    }
+}
+
 /// The Gemini keys as the page sees them: how many, how many resting at a limit. Never the
 /// keys themselves, not even masked: the panel speaks plain HTTP.
 pub struct Keys {

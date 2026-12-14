@@ -339,6 +339,11 @@ async fn route(bot: &Arc<Bot>, request: &http::Request, body: &[u8], peer: IpAdd
             Err(_) => error("400 Bad Request", "непонятная команда"),
         },
         ("GET", "/api/station") => json("200 OK", &station_view(bot).await.to_string()),
+        ("GET", "/api/keys") => json("200 OK", &keys_view(bot).to_string()),
+        ("POST", "/api/keys") => match serde_json::from_slice::<KeyAction>(body) {
+            Ok(action) => key_action(bot, action).await,
+            Err(_) => error("400 Bad Request", "непонятное действие с ключами"),
+        },
         ("GET", "/api/chat") => json("200 OK", &chat_view(bot).to_string()),
         ("POST", "/api/chat") => match serde_json::from_slice::<Ask>(body) {
             Ok(ask) => chat_ask(bot, ask).await,
@@ -549,6 +554,67 @@ async fn station_view(bot: &Bot) -> serde_json::Value {
     };
     view["soundiya"] = serde_json::to_value(version).unwrap_or_default();
     view
+}
+
+/// What the panel does with the Gemini keys. A key comes only in `add` and goes nowhere
+/// but the key file: the panel shows masks.
+#[derive(Deserialize)]
+#[serde(tag = "do", rename_all = "lowercase", deny_unknown_fields)]
+enum KeyAction {
+    Add { key: String },
+    Remove { n: usize },
+    // A struct, not a unit variant: serde lets a unit variant take any other field.
+    Check {},
+}
+
+/// The keys as the panel shows them: number, mask, and what holds each back.
+fn keys_view(bot: &Bot) -> serde_json::Value {
+    let (keys, error) = bot.gemini_key_statuses();
+    let offset = crate::ask::clock::local_offset();
+    let keys: Vec<serde_json::Value> = keys
+        .iter()
+        .enumerate()
+        .map(|(i, key)| {
+            let (state, text) = settings::key_state(key, offset);
+            serde_json::json!({"n": i + 1, "mask": key.mask, "state": state, "text": text})
+        })
+        .collect();
+    serde_json::json!({"keys": keys, "error": error, "max": crate::ask::keys::MAX_KEYS})
+}
+
+async fn key_action(bot: &Bot, action: KeyAction) -> Vec<u8> {
+    use crate::ask::keys::Added;
+    let mut view = keys_view(bot);
+    match action {
+        KeyAction::Add { key } => match bot.add_gemini_key(&key, "the panel").await {
+            Ok((Added::New(n), verdict)) => {
+                view = keys_view(bot);
+                view["ok"] = format!("Ключ №{n} сохранён, {verdict}.").into();
+            }
+            Ok((Added::Already(n), _)) => view["ok"] = format!("Этот ключ уже есть: №{n}.").into(),
+            Err(e) => return error("200 OK", &e),
+        },
+        KeyAction::Remove { n } => match bot.remove_gemini_key(n) {
+            Ok(mask) => {
+                view = keys_view(bot);
+                view["ok"] = format!("Ключ {mask} удалён.").into();
+            }
+            Err(e) => return error("200 OK", &e),
+        },
+        KeyAction::Check {} => match bot.check_gemini_keys().await {
+            Ok(checks) => {
+                view["checks"] = checks
+                    .into_iter()
+                    .map(|(mask, verdict)| match verdict {
+                        Ok(()) => serde_json::json!({"mask": mask, "ok": true, "text": "Google принимает"}),
+                        Err(why) => serde_json::json!({"mask": mask, "ok": false, "text": why}),
+                    })
+                    .collect();
+            }
+            Err(e) => return error("200 OK", &e),
+        },
+    }
+    json("200 OK", &view.to_string())
 }
 
 /// A question typed in the chat; `speak`: the answer is said aloud on the speaker.
@@ -1231,6 +1297,22 @@ fn shuffle<T>(items: &mut [T]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn key_actions_are_only_the_three() {
+        let parse = |text: &str| serde_json::from_str::<KeyAction>(text).is_ok();
+        assert!(parse(r#"{"do":"add","key":"x"}"#) && parse(r#"{"do":"remove","n":1}"#));
+        assert!(parse(r#"{"do":"check"}"#));
+        for bad in [
+            r#"{"do":"show"}"#,
+            r#"{"do":"check","all":1}"#,
+            r#"{"do":"add","key":"x","to":"y"}"#,
+            r#"{"do":"remove","n":-1}"#,
+            r#"{"do":"add"}"#,
+        ] {
+            assert!(!parse(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn chat_questions_are_one_clean_line() {

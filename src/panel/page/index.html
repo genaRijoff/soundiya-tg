@@ -44,6 +44,8 @@
     <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
     <symbol id="i-ask" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.7A8 8 0 1 1 21 12z"/></symbol>
     <symbol id="i-plug" viewBox="0 0 24 24"><path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
     <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></symbol>
     <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12 20 4l-6 16-2.5-6.5z"/></symbol>
     <symbol id="i-eq" viewBox="0 0 12 12"><rect fill="currentColor" stroke="none" x="0" y="5" width="3" height="7" rx="1"/><rect fill="currentColor" stroke="none" x="4.5" y="1" width="3" height="11" rx="1"/><rect fill="currentColor" stroke="none" x="9" y="3.5" width="3" height="8.5" rx="1"/></symbol>
@@ -71,6 +73,7 @@
       <div class="side-h">Ассистент</div>
       <a href="#talk" data-view="talk"><svg class="ic"><use href="#i-user"/></svg><span class="navt"><span id="navname">Витя</span><small id="navtalk">разговор</small></span><i class="gdot" id="navtalkdot" hidden></i></a>
       <a href="#ask" data-view="ask"><svg class="ic"><use href="#i-ask"/></svg>«Алиса, узнай»<i class="gdot" id="navaskdot" hidden></i></a>
+      <a href="#keys" data-view="keys"><svg class="ic"><use href="#i-key"/></svg>Ключи Gemini<small class="navcnt" id="navkeys"></small></a>
       <div class="side-h">Колонка</div>
       <a href="#station" data-view="station"><svg class="ic"><use href="#i-speaker"/></svg>Колонка</a>
       <a href="#connections" data-view="connections"><svg class="ic"><use href="#i-plug"/></svg>Подключения</a>
@@ -266,11 +269,11 @@
       </div>
     </section>
 
-    <section class="page" id="page-talk">
-      <header class="ph"><div class="ph-t"><h1 id="talkh1">Витя</h1><p class="sub gsub">Разговор с Gemini</p></div></header>
-      <div class="msg gload"></div>
-      <form class="gform" autocomplete="off" hidden>
-        <section class="card">
+    <section class="page" id="page-assistant">
+      <header class="ph"><div class="ph-t"><h1>Ассистент</h1><p class="sub" id="gsub">Разговор и «Алиса, узнай»</p></div></header>
+      <div class="msg" id="gload"></div>
+      <form id="gform" autocomplete="off" hidden>
+        <section class="card" id="talkcard">
           <div class="card-h"><h2 id="talktitle">Разговор с Витей</h2><button class="switch" type="button" role="switch" id="talkon" aria-checked="false" aria-label="Разговор включён"><i></i></button></div>
           <p class="note top" id="talkhint">«Алиса, позови Витю» — и дальше можно говорить без «Алиса».</p>
           <div class="sec">
@@ -305,19 +308,7 @@
           </div>
         </section>
 
-        <div class="savebar">
-          <button class="btn acc gsave" type="submit">Сохранить</button>
-          <button class="btn greset" type="button">Отменить</button>
-          <span class="msg gmsg"></span>
-        </div>
-      </form>
-    </section>
-
-    <section class="page" id="page-ask">
-      <header class="ph"><div class="ph-t"><h1>«Алиса, узнай»</h1><p class="sub gsub">Вопросы к Gemini голосом</p></div></header>
-      <div class="msg gload"></div>
-      <form class="gform" autocomplete="off" hidden>
-        <section class="card">
+        <section class="card" id="askcard">
           <div class="card-h"><h2>«Алиса, узнай»</h2><button class="switch" type="button" role="switch" id="askon" aria-checked="false" aria-label="«Алиса, узнай» включено"><i></i></button></div>
           <p class="note top">«Алиса, узнай, …» — отвечает Gemini. Погоду, курсы и новости по-прежнему отвечает Алиса.</p>
           <div class="sec">
@@ -331,11 +322,22 @@
         </section>
 
         <div class="savebar">
-          <button class="btn acc gsave" type="submit">Сохранить</button>
-          <button class="btn greset" type="button">Отменить</button>
-          <span class="msg gmsg"></span>
+          <button class="btn acc" type="submit" id="gsave">Сохранить</button>
+          <button class="btn" type="button" id="greset">Отменить</button>
+          <span class="msg" id="gmsg"></span>
         </div>
       </form>
+
+      <section class="card keyscard" id="keyscard">
+        <div class="card-h"><h2>Ключи Gemini <small class="cnt" id="keycount"></small></h2><button class="btn sm" type="button" id="keycheck">Проверить все</button></div>
+        <ul class="keys" id="keylist"></ul>
+        <form class="keyadd" id="keyform" autocomplete="off">
+          <input type="password" id="keyin" placeholder="AIza…" aria-label="Новый ключ Gemini" autocomplete="off" spellcheck="false" maxlength="200">
+          <button class="btn acc" type="submit" id="keyadd">Добавить</button>
+        </form>
+        <p class="hint">Ключ бесплатно выдаёт Google AI Studio (aistudio.google.com → Get API key). Лимиты считаются на проект Google: ключи разных проектов складываются, одного — нет. Ключ уходит на колонку по Wi‑Fi без шифрования; минуя сеть — по SSH: <code>soundiya-tg gemini add</code>. Обратно панель показывает только конец ключа.</p>
+        <div class="msg" id="keymsg"></div>
+      </section>
     </section>
 
     <section class="page" id="page-station">
@@ -372,7 +374,7 @@
         </section>
         <section class="card conn">
           <div class="conn-h"><span class="badge"><svg class="ic"><use href="#i-spark"/></svg></span><b>Gemini</b></div>
-          <p>Ключи добавляются и удаляются только в Telegram: /admin → «узнай» → ключи.</p>
+          <p>Ключи — в разделе «Ассистент»: <a href="#keys">Ключи Gemini</a>, или в Telegram: /admin → «узнай».</p>
           <span class="state" id="c-keys">–</span>
         </section>
         <section class="card conn">
@@ -395,14 +397,13 @@
   </div>
 
   <div class="moremenu" id="moremenu" hidden>
-    <a href="#ask"><svg class="ic"><use href="#i-ask"/></svg>«Алиса, узнай»</a>
     <a href="#connections"><svg class="ic"><use href="#i-plug"/></svg>Подключения</a>
     <button class="logout" type="button"><svg class="ic"><use href="#i-logout"/></svg>Выйти</button>
   </div>
   <nav class="tabs" aria-label="Разделы">
     <a href="#home" data-tab="home"><svg class="ic"><use href="#i-home"/></svg><span>Главная</span></a>
     <a href="#player" data-tab="player"><svg class="ic"><use href="#i-music"/></svg><span>Плеер</span></a>
-    <a href="#talk" data-tab="talk ask"><svg class="ic"><use href="#i-user"/></svg><span>Ассистент</span></a>
+    <a href="#talk" data-tab="assistant"><svg class="ic"><use href="#i-user"/></svg><span>Ассистент</span></a>
     <a href="#station" data-tab="station connections"><svg class="ic"><use href="#i-speaker"/></svg><span>Колонка</span></a>
     <button type="button" id="morebtn" aria-expanded="false"><svg class="ic"><use href="#i-more"/></svg><span>Ещё</span></button>
   </nav>

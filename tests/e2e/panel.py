@@ -97,8 +97,24 @@ def cb(uid, data): return {"callback_query": {"id": "q-" + data, "from": user(ui
                                               "message": {"message_id": "MENU", "date": 0, "chat": {"id": uid, "type": "private"}}}}
 st = {"n": 0, "id": 1, "MENU": 0, "queue": []}
 
+GOOD_KEY = "AIzaSyB-goodgoodgoodgoodgoodgoodgoo02"
+BAD_KEY = "AIzaSyC-badbadbadbadbadbadbadbadbad03"
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
+    def do_GET(self):
+        # Gemini's model list: how the bot checks a key without spending anything.
+        if self.path.startswith("/v1beta/models"):
+            key = self.headers.get("x-goog-api-key", "")
+            if key == GOOD_KEY:
+                code, out = 200, {"models": [{"name": "models/gemini-4-live"}]}
+            else:
+                code, out = 400, {"error": {"code": 400, "message": "API key not valid. Please pass a valid API key.", "status": "INVALID_ARGUMENT",
+                                            "details": [{"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "API_KEY_INVALID"}]}}
+            body = json.dumps(out).encode()
+            self.send_response(code); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+            return
+        self.send_response(404); self.send_header("Content-Length", "0"); self.end_headers()
     def do_POST(self):
         m = self.path.rsplit("/", 1)[1]; body = json.loads(self.rfile.read(int(self.headers["Content-Length"])) or b"{}")
         with lock: calls.append((time.time(), m, body))
@@ -129,7 +145,7 @@ threading.Thread(target=soundiya, daemon=True).start()
 srv = ThreadingHTTPServer(("127.0.0.1", 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
 cfg = os.path.join(WORK, "config.json")
 json.dump({"token": TOKEN, "users": [OWNER], "api": f"http://127.0.0.1:{srv.server_address[1]}", "updates": False,
-           "panel_port": PORT}, open(cfg, "w")); os.chmod(cfg, 0o600)
+           "gemini_api": f"http://127.0.0.1:{srv.server_address[1]}", "panel_port": PORT}, open(cfg, "w")); os.chmod(cfg, 0o600)
 time.sleep(0.3)
 p = subprocess.Popen([BIN, "run", "--config", cfg, "--socket", SOCK], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
@@ -299,6 +315,29 @@ try:
     s, _, body = req("POST", "/api/chat", {"text": "   "}, A)
     check(s == 200 and json.loads(body).get("error") == "пустой вопрос", "an empty question is refused")
     check(req("POST", "/api/chat", {"text": "x", "admin": 1}, A)[0] == 400, "unknown chat fields are refused")
+    # Gemini keys: masks only; a new key is checked with Google and saved, a refused one is not.
+    s, _, body = req("GET", "/api/keys", None, A); k = json.loads(body) if s == 200 else {}
+    check(s == 200 and k.get("keys") == [] and k.get("max") == 20, f"no keys yet ({body[:80]})")
+    s, _, body = req("POST", "/api/keys", {"do": "add", "key": BAD_KEY}, A); k = json.loads(body) if s == 200 else {}
+    check("не принял" in k.get("error", "") and BAD_KEY not in body, f"a key Google refuses is not saved ({body[:120]})")
+    s, _, body = req("POST", "/api/keys", {"do": "add", "key": " " + GOOD_KEY + " "}, A); k = json.loads(body) if s == 200 else {}
+    saved_keys = json.load(open(os.path.join(WORK, "gemini-keys.json"))).get("keys", [])
+    check(k.get("ok", "").startswith("Ключ №1 сохранён, Google принял") and saved_keys == [GOOD_KEY]
+          and GOOD_KEY not in body and k["keys"][0]["mask"].endswith("oo02") and k["keys"][0]["state"] == "ok",
+          f"a good key is saved and shown only masked ({body[:160]})")
+    s, _, body = req("POST", "/api/keys", {"do": "add", "key": GOOD_KEY}, A)
+    check("уже есть" in json.loads(body).get("ok", ""), "the same key is kept once")
+    s, _, body = req("POST", "/api/keys", {"do": "add", "key": "привет"}, A)
+    check("не похоже на ключ" in json.loads(body).get("error", ""), "text that is not a key is refused")
+    s, _, body = req("POST", "/api/keys", {"do": "check"}, A); k = json.loads(body) if s == 200 else {}
+    check([c.get("ok") for c in k.get("checks", [])] == [True] and GOOD_KEY not in body, f"the keys are checked with Google ({body[:120]})")
+    check(req("POST", "/api/keys", {"do": "show"}, A)[0] == 400 and req("POST", "/api/keys", {"do": "check", "all": 1}, A)[0] == 400,
+          "unknown key actions are refused")
+    s, _, body = req("POST", "/api/keys", {"do": "remove", "n": 1}, A); k = json.loads(body) if s == 200 else {}
+    saved_keys = json.load(open(os.path.join(WORK, "gemini-keys.json"))).get("keys", [])
+    check(k.get("keys") == [] and saved_keys == [] and "удалён" in k.get("ok", ""), "a key is removed")
+    s, _, body = req("POST", "/api/keys", {"do": "remove", "n": 5}, A)
+    check("нет ключа" in json.loads(body).get("error", ""), "a key that is not there cannot be removed")
     s, _, body = req("GET", "/api/station", None, A); tiles = json.loads(body) if s == 200 else {}
     check(isinstance(tiles.get("hist"), list) and len(tiles["hist"]) >= 1 and all(k in tiles for k in ("own", "temp", "soundiya")),
           f"the tiles' numbers come with their graph points ({str(tiles)[:160]})")
@@ -385,6 +424,7 @@ finally:
     p.terminate(); out, err = p.communicate(timeout=10)
 
 check(TOKEN not in err and pin not in err, "neither the token nor the PIN is in the log")
+check(GOOD_KEY not in err + out and BAD_KEY not in err + out, "no Gemini key is in the log")
 check("panel: listening" in err and "panel: turned off" in err or KEEP, "the log tells on and off")
 print("--- log"); print(err.strip())
 print("all passed" if not fails else f"{len(fails)} failed"); sys.exit(1 if fails else 0)
