@@ -278,6 +278,19 @@ pub fn local_clock(t: u64, offset: i64) -> String {
     format!("{:02}:{:02}", seconds / 3600, seconds % 3600 / 60)
 }
 
+/// "2026-12-18 07:12:04" in local time: how a line of the bot's log starts.
+pub fn stamp(t: u64, offset: i64) -> String {
+    let local = t as i64 + offset;
+    let (year, month, day) = civil_from_days(local.div_euclid(DAY));
+    let seconds = local.rem_euclid(DAY);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}",
+        seconds / 3600,
+        seconds % 3600 / 60,
+        seconds % 60
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,6 +309,11 @@ mod tests {
         let berlin = zone("berlin").unwrap();
         assert_eq!(berlin.offset_at(utc(2026, 12, 14, 10, 40)), 3600);
         assert_eq!(local_clock(utc(2026, 12, 14, 10, 40), 3600), "11:40");
+        assert_eq!(
+            stamp(utc(2026, 12, 14, 10, 40) + 7, 3600),
+            "2026-12-14 11:40:07"
+        );
+        assert_eq!(stamp(utc(2026, 1, 1, 0, 30), -3600), "2025-12-31 23:30:00");
         assert_eq!(berlin.offset_at(utc(2026, 3, 29, 0, 59)), 3600);
         assert_eq!(berlin.offset_at(utc(2026, 3, 29, 1, 0)), 7200);
         assert_eq!(berlin.offset_at(utc(2026, 10, 25, 0, 59)), 7200);

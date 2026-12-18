@@ -40,6 +40,66 @@ pub async fn read_limited(
     Ok(body)
 }
 
+fn result_of<T: DeserializeOwned>(body: &[u8]) -> Result<T, Error> {
+    let reply: Reply<T> =
+        serde_json::from_slice(body).map_err(|e| Error::Network(format!("bad reply: {e}")))?;
+    match (reply.ok, reply.result) {
+        (true, Some(result)) => Ok(result),
+        _ => Err(Error::Api {
+            code: reply.error_code,
+            description: reply.description,
+            retry_after: reply.parameters.and_then(|p| p.retry_after),
+        }),
+    }
+}
+
+/// A `multipart/form-data` body: text fields, then one file; and its content type.
+fn multipart(
+    fields: &[(&str, &str)],
+    (field, name, bytes): (&str, &str, &[u8]),
+) -> (Vec<u8>, String) {
+    // A boundary that nothing in the body contains.
+    let mut boundary = format!("soundiya-tg-{:016x}", fnv(bytes));
+    let inside = |b: &str| {
+        bytes.windows(b.len()).any(|w| w == b.as_bytes())
+            || fields.iter().any(|(_, v)| v.contains(b))
+    };
+    while inside(&boundary) {
+        boundary.push('0');
+    }
+    let boundary = boundary.as_str();
+    // Names and values are the bot's own; quotes and line breaks are kept out all the same.
+    let clean = |s: &str| s.replace(['"', '\r', '\n'], " ");
+    let mut body = Vec::with_capacity(bytes.len() + 512);
+    for (key, value) in fields {
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{}\"\r\n\r\n{value}\r\n",
+                clean(key)
+            )
+            .as_bytes(),
+        );
+    }
+    body.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"{}\"; filename=\"{}\"\r\n\
+             Content-Type: text/plain; charset=utf-8\r\n\r\n",
+            clean(field),
+            clean(name)
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(bytes);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    (body, format!("multipart/form-data; boundary={boundary}"))
+}
+
+fn fnv(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
 fn http_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
@@ -206,16 +266,7 @@ impl Api {
         let body = read_limited(response, MAX_REPLY)
             .await
             .map_err(Error::Network)?;
-        let reply: Reply<T> =
-            serde_json::from_slice(&body).map_err(|e| Error::Network(format!("bad reply: {e}")))?;
-        match (reply.ok, reply.result) {
-            (true, Some(result)) => Ok(result),
-            _ => Err(Error::Api {
-                code: reply.error_code,
-                description: reply.description,
-                retry_after: reply.parameters.and_then(|p| p.retry_after),
-            }),
-        }
+        result_of(&body)
     }
 
     async fn quick<T: DeserializeOwned>(&self, method: &str, body: &Value) -> Result<T, Error> {
@@ -337,6 +388,34 @@ impl Api {
         read_limited(response, limit).await.map_err(Error::Network)
     }
 
+    /// Sends `bytes` as a file named `name` (a report from the panel): multipart, as the Bot
+    /// API wants files, put together here.
+    pub async fn send_document(
+        &self,
+        chat: i64,
+        name: &str,
+        bytes: &[u8],
+        caption: &str,
+    ) -> Result<Message, Error> {
+        let (body, content_type) = multipart(
+            &[("chat_id", &chat.to_string()), ("caption", caption)],
+            ("document", name, bytes),
+        );
+        let http = self.http.read().unwrap().clone();
+        let response = http
+            .post(format!("{}/sendDocument", self.base))
+            .timeout(Duration::from_secs(60))
+            .header("Content-Type", content_type)
+            .body(body)
+            .send()
+            .await
+            .map_err(|e| Error::Network(describe(e)))?;
+        let body = read_limited(response, MAX_REPLY)
+            .await
+            .map_err(Error::Network)?;
+        result_of(&body)
+    }
+
     /// The command menu next to the input field.
     pub async fn set_commands(&self, commands: &[(&str, &str)]) -> Result<(), Error> {
         let list: Vec<Value> = commands
@@ -346,5 +425,30 @@ impl Api {
         self.quick::<bool>("setMyCommands", &json!({"commands": list}))
             .await
             .map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_goes_as_multipart() {
+        let (body, kind) = multipart(
+            &[("chat_id", "42"), ("caption", "Отчёт")],
+            ("document", "r\"1.txt", b"line\n"),
+        );
+        let boundary = kind.strip_prefix("multipart/form-data; boundary=").unwrap();
+        let text = String::from_utf8(body).unwrap();
+        assert!(text.starts_with(&format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n42\r\n"
+        )));
+        assert!(text.contains("name=\"caption\"\r\n\r\nОтчёт\r\n"));
+        assert!(text.contains("name=\"document\"; filename=\"r 1.txt\"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nline\n\r\n"));
+        assert!(text.ends_with(&format!("\r\n--{boundary}--\r\n")));
+        // A body that holds the boundary gets another one.
+        let first = format!("soundiya-tg-{:016x}", fnv(b"x"));
+        let (_, kind) = multipart(&[("caption", &first)], ("document", "a", b"x"));
+        assert_eq!(kind, format!("multipart/form-data; boundary={first}0"));
     }
 }

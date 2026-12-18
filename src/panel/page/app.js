@@ -16,7 +16,7 @@ const QUEUE = 25;
 const SHOWN = 5;          // rows of a list before «Показать все»
 const RECENT = 6;         // searches kept per source
 const SOURCES = { soundcloud: 'SoundCloud', youtube: 'YouTube' };
-const VIEWS = ['home', 'player', 'assistant', 'station', 'connections'];
+const VIEWS = ['home', 'player', 'assistant', 'station', 'connections', 'charts', 'logs', 'updates'];
 // Parts of the assistant's page that links on other pages point at: the card it scrolls to.
 const PARTS = { talk: 'talkcard', ask: 'askcard', keys: 'keyscard' };
 // Pages with the settings' save bar: no mini player over it.
@@ -29,7 +29,7 @@ let queueSig = '';
 let genre = '';
 let chartTracks = [], likeTracks = [], resultTracks = [], resultSource = 'sc';
 let signedIn = null;      // SoundCloud account on the speaker
-let polling = null, stationPolling = null;
+let polling = null, stationPolling = null, systemPolling = null;
 let view = 'home';
 let source = 'sc';        // the source the home page shows: sc or yt
 
@@ -133,6 +133,9 @@ function go(name) {
   if (view === 'station') loadZone();
   if (view === 'connections') { refreshYouTube(); loadSettings(); }
   if (view === 'assistant') { loadSettings(); loadKeys(); }
+  if (view === 'charts') loadCharts();
+  if (view === 'logs') { logSig = ''; loadLogs(true); }
+  if (view === 'updates') loadUpdates();
   if (part && name !== 'talk') requestAnimationFrame(() => $(part).scrollIntoView({ block: 'start' }));
   else window.scrollTo({ top: 0 });
 }
@@ -294,11 +297,13 @@ function startPolling() {
   stopPolling();
   polling = setInterval(() => { if (!document.hidden) refresh(); }, 1500);
   stationPolling = setInterval(() => { if (!document.hidden) refreshStation(); }, 5000);
+  systemPolling = setInterval(() => { if (!document.hidden) refreshSystem(); }, 4000);
 }
 function stopPolling() {
   if (polling) clearInterval(polling);
   if (stationPolling) clearInterval(stationPolling);
-  polling = stationPolling = null;
+  if (systemPolling) clearInterval(systemPolling);
+  polling = stationPolling = systemPolling = null;
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && polling) refresh(); });
 
@@ -1128,6 +1133,335 @@ $('chatform').addEventListener('submit', async e => {
   if (r.error) { $('chatq').value = text; chatSig = ''; const now = await api('/api/chat'); renderChat(now.error ? { lines: [] } : now); const m = document.createElement('div'); m.className = 'm err'; m.textContent = r.error; $('msgs').append(m); return; }
   renderChat(r);
 });
+
+// ---- «Графики»: a day of points, one every 30 s ----
+const RANGES = [900, 3600, 21600, 86400];
+let chartRange = RANGES.includes(stored('range', 3600)) ? stored('range', 3600) : 3600;
+let chartData = null, chartsAt = 0;
+const SVGNS = 'http://www.w3.org/2000/svg';
+function svgEl(tag, attrs, text) {
+  const el = document.createElementNS(SVGNS, tag);
+  for (const k in attrs) el.setAttribute(k, attrs[k]);
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+function hhmm(at) { const d = new Date(at * 1000); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
+const minus = v => String(v).replace('-', '−');
+// The graphs, by the card they are drawn in: what they show and how.
+const GRAPHS = [
+  { id: 'g-cpu', key: 'cpu', key2: 'own', unit: '%', lo: 0, hi: 100, digits: 0 },
+  { id: 'g-temp', key: 'temp', unit: '°C', pad: 1, span: 4, digits: 1 },
+  { id: 'g-mem', key: 'mem', unit: '%', pad: 2, span: 10, digits: 0 },
+  { id: 'g-wifi', key: 'wifi', unit: 'дБм', pad: 2, span: 8, digits: 0 },
+];
+// One graph in the card's own pixels (text is not stretched): `g.key` (and `g.key2`) over the
+// points, a gap where a number is missing.
+function drawChart(svg, points, g) {
+  const W = Math.max(200, Math.round(svg.getBoundingClientRect().width) || 600), H = Math.round(svg.getBoundingClientRect().height) || 150;
+  const L = 34, B = 18, T = 6;
+  svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+  svg.removeAttribute('preserveAspectRatio');
+  const vals = points.map(p => p[g.key]).filter(has);
+  if (vals.length < 2) {
+    svg.replaceChildren(svgEl('text', { x: W / 2, y: H / 2, 'text-anchor': 'middle', class: 'none' }, vals.length ? 'мало точек — подожди минуту' : 'нет данных'));
+    return;
+  }
+  let lo = g.lo ?? Math.floor(Math.min(...vals) - g.pad), hi = g.hi ?? Math.ceil(Math.max(...vals) + g.pad);
+  if (hi - lo < (g.span || 1)) { const mid = (hi + lo) / 2; lo = Math.floor(mid - g.span / 2); hi = Math.ceil(mid + g.span / 2); }
+  const t0 = points[0].at, span = Math.max(1, points[points.length - 1].at - t0);
+  const x = at => L + (W - L - 6) * (at - t0) / span;
+  const y = v => T + (H - T - B) * (1 - (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo));
+  const parts = [];
+  for (let j = 0; j <= 3; j++) {
+    const v = lo + (hi - lo) * j / 3, yy = y(v).toFixed(1);
+    parts.push(svgEl('line', { class: 'grid', x1: L, x2: W, y1: yy, y2: yy }), svgEl('text', { x: L - 6, y: (y(v) + 3.5).toFixed(1), 'text-anchor': 'end' }, minus(Math.round(v))));
+  }
+  const runs = k => {
+    const out = []; let cur = [];
+    for (const p of points) { if (has(p[k])) cur.push(p); else if (cur.length) { out.push(cur); cur = []; } }
+    if (cur.length) out.push(cur);
+    return out;
+  };
+  const xy = (run, k) => run.map(p => x(p.at).toFixed(1) + ',' + y(p[k]).toFixed(1)).join(' ');
+  for (const run of runs(g.key)) {
+    parts.push(svgEl('polygon', { class: 'area', points: x(run[0].at).toFixed(1) + ',' + (H - B) + ' ' + xy(run, g.key) + ' ' + x(run[run.length - 1].at).toFixed(1) + ',' + (H - B) }));
+    parts.push(svgEl('polyline', { class: 'ln', points: xy(run, g.key) }));
+  }
+  if (g.key2) for (const run of runs(g.key2)) parts.push(svgEl('polyline', { class: 'ln2', points: xy(run, g.key2) }));
+  const ticks = W < 420 ? 2 : 4;
+  for (let j = 0; j <= ticks; j++) {
+    const at = t0 + span * j / ticks;
+    parts.push(svgEl('text', { x: x(at).toFixed(1), y: H - 4, 'text-anchor': j === 0 ? 'start' : j === ticks ? 'end' : 'middle' }, hhmm(at)));
+  }
+  svg.replaceChildren(...parts);
+}
+function renderCharts(r) {
+  chartData = r;
+  const points = Array.isArray(r.points) ? r.points : [];
+  document.querySelectorAll('#rangeseg button').forEach(b => b.classList.toggle('on', Number(b.dataset.range) === chartRange));
+  const note = $('chartsnote');
+  note.hidden = points.length >= 3;
+  note.textContent = 'Точки только начали копиться: бот или панель запущены недавно.';
+  for (const g of GRAPHS) {
+    const card = $(g.id), vals = points.map(p => p[g.key]).filter(has);
+    if (g.key === 'temp') { card.hidden = !vals.length; if (card.hidden) continue; }
+    const n = card.querySelector('.ch-n'), last = vals.length ? vals[vals.length - 1] : null;
+    n.textContent = last === null ? '–' : minus(last.toFixed(g.digits));
+    if (last !== null) { const u = document.createElement('small'); u.textContent = g.unit; n.append(u); }
+    const mm = card.querySelector('.mm');
+    if (vals.length) {
+      const f = v => minus(v.toFixed(g.digits));
+      const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+      mm.textContent = 'мин ' + f(Math.min(...vals)) + ' · сред ' + f(avg) + ' · макс ' + f(Math.max(...vals));
+    } else mm.textContent = '';
+    if (g.key === 'mem') card.querySelector('.chsub').textContent = has(r.mem_total) ? 'занято из ' + r.mem_total + ' МБ' : 'занято';
+    drawChart(card.querySelector('.chart'), points, g);
+  }
+}
+async function loadCharts() {
+  chartsAt = Date.now();
+  const r = await api('/api/stats', { range: chartRange });
+  if (r.error) { const note = $('chartsnote'); note.hidden = false; note.textContent = r.error; return; }
+  if (view === 'charts') renderCharts(r);
+}
+document.querySelectorAll('#rangeseg button').forEach(b => b.addEventListener('click', () => {
+  chartRange = Number(b.dataset.range); store('range', chartRange); loadCharts();
+}));
+let resizeTimer = null;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => { if (view === 'charts' && chartData) renderCharts(chartData); }, 150);
+});
+
+// ---- «Логи»: masked on the speaker; the masks are marked here ----
+let logSrc = stored('logsrc', 'bot') === 'soundiya' ? 'soundiya' : 'bot';
+let logProblems = false, logAuto = true, logLines = [], logSig = '', logAsking = false, logSearch = null;
+const MASK = /(•••[\w.]*|«фраза скрыта[^»]*»|«название скрыто»|\[имя\]|…[A-Za-z0-9_-]{4}(?![A-Za-z0-9_-]))/;
+function logText(x) {
+  const frag = document.createDocumentFragment();
+  String(x).split(MASK).forEach((part, i) => {
+    if (!part) return;
+    if (i % 2) { const m = document.createElement('span'); m.className = 'mk'; m.textContent = part; frag.append(m); } else frag.append(part);
+  });
+  return frag;
+}
+function markLogControls() {
+  document.querySelectorAll('#logsrc button').forEach(b => b.classList.toggle('on', b.dataset.src === logSrc));
+  document.querySelectorAll('#logkind button').forEach(b => b.classList.toggle('on', (b.dataset.problems === '1') === logProblems));
+  $('logauto').setAttribute('aria-checked', String(logAuto));
+}
+function renderLogs(r, first) {
+  const box = $('logbox');
+  const lines = Array.isArray(r.lines) ? r.lines : [];
+  $('loginfo').textContent = (r.file || '') + (lines.length ? ' · строк: ' + lines.length + (r.total > lines.length ? ' из ' + r.total : '') : '');
+  const sig = JSON.stringify([lines, r.empty || '']);
+  if (sig === logSig) return;
+  logSig = sig;
+  const pinned = first || box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  logLines = lines;
+  if (!lines.length) {
+    const p = document.createElement('p');
+    p.className = 'empty';
+    p.textContent = r.empty || ($('logq').value.trim() ? 'Ничего не нашлось' : logProblems ? 'Ошибок и предупреждений нет' : 'Пока пусто');
+    box.replaceChildren(p);
+    return;
+  }
+  box.replaceChildren(...lines.map(l => {
+    const d = document.createElement('div');
+    if (l.l === 'e' || l.l === 'w') d.className = l.l;
+    if (l.t) { const t = document.createElement('span'); t.className = 't'; t.textContent = l.t; d.append(t); }
+    d.append(logText(l.x));
+    return d;
+  }));
+  if (pinned) box.scrollTop = box.scrollHeight;
+}
+async function loadLogs(first) {
+  if (logAsking) return;
+  logAsking = true;
+  markLogControls();
+  const r = await api('/api/logs', { src: logSrc, q: $('logq').value.trim(), problems: logProblems });
+  logAsking = false;
+  if (r.error) { show($('logmsg'), r.error, true); return; }
+  if (view === 'logs') renderLogs(r, first);
+}
+document.querySelectorAll('#logsrc button').forEach(b => b.addEventListener('click', () => {
+  logSrc = b.dataset.src; store('logsrc', logSrc); logSig = ''; loadLogs(true);
+}));
+document.querySelectorAll('#logkind button').forEach(b => b.addEventListener('click', () => {
+  logProblems = b.dataset.problems === '1'; logSig = ''; loadLogs(true);
+}));
+$('logauto').addEventListener('click', () => { logAuto = !logAuto; markLogControls(); if (logAuto) loadLogs(); });
+$('logq').addEventListener('input', () => { clearTimeout(logSearch); logSearch = setTimeout(() => { logSig = ''; loadLogs(true); }, 300); });
+// Copying works without HTTPS too: the old way, through a selection, where the new one is not allowed.
+async function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* the old way below */ }
+  }
+  const ta = document.createElement('textarea');
+  ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.top = '0'; ta.style.opacity = '0';
+  document.body.append(ta); ta.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+  ta.remove();
+  return ok;
+}
+$('logcopy').addEventListener('click', async () => {
+  const text = logLines.map(l => (l.t ? l.t + ' ' : '') + l.x).join('\n');
+  if (!text) { show($('logmsg'), 'Копировать нечего', true); return; }
+  if (await copyText(text)) show($('logmsg'), 'Скопировано строк: ' + logLines.length);
+  else show($('logmsg'), 'Браузер не дал скопировать: выдели строки сам', true);
+});
+$('reportfile').addEventListener('click', async () => {
+  const b = $('reportfile');
+  b.disabled = true; busy($('logmsg'), 'Собираю отчёт…');
+  try {
+    const r = await fetch('/api/report', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ to: 'file' }) });
+    if (r.status === 401) { showLogin(); return; }
+    if (!r.ok || (r.headers.get('Content-Type') || '').startsWith('application/json')) {
+      const e = await r.json().catch(() => ({}));
+      show($('logmsg'), e.error || 'ошибка ' + r.status, true);
+      return;
+    }
+    const blob = await r.blob();
+    const name = ((r.headers.get('Content-Disposition') || '').match(/filename="([\w.-]+)"/) || [])[1] || 'soundiya-tg-report.txt';
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = name; document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    show($('logmsg'), 'Отчёт скачан: ' + name);
+  } catch (e) {
+    show($('logmsg'), 'нет связи с колонкой', true);
+  } finally { b.disabled = false; }
+});
+$('reporttg').addEventListener('click', async () => {
+  const b = $('reporttg');
+  b.disabled = true; busy($('logmsg'), 'Собираю и отправляю…');
+  const r = await api('/api/report', { to: 'telegram' });
+  b.disabled = false;
+  if (r.error) show($('logmsg'), r.error, true); else show($('logmsg'), r.ok);
+});
+
+// ---- «Обновления»: the bot's and soundiya's releases, the panel's PIN ----
+let upd = null, restartTo = null, restartSince = 0;
+const okGitHub = url => typeof url === 'string' && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/releases(\/tag\/[\w.-]+)?$/.test(url);
+function pill(el, text, cls) { el.hidden = !text; el.textContent = text || ''; el.className = 'pill' + (cls ? ' ' + cls : ''); }
+function agoText(at) {
+  const s = Math.max(0, Math.floor(Date.now() / 1000) - at);
+  return s < 60 ? 'только что' : s < 3600 ? Math.floor(s / 60) + ' мин назад' : 'в ' + hhmm(at);
+}
+function renderUpdates(r) {
+  upd = r;
+  const b = r.bot || {}, s = r.soundiya || {}, job = r.job || {};
+  $('updsub').textContent = 'Релизы на GitHub' + (r.checked ? '; проверено ' + agoText(r.checked) : '');
+  $('ubotv').textContent = b.version || '–';
+  if (b.error) pill($('ubotpill'), 'не проверить', 'warn');
+  else if (b.newer) pill($('ubotpill'), 'Доступна ' + b.latest, 'acc');
+  else pill($('ubotpill'), 'Актуальная', 'ok');
+  const notes = Array.isArray(b.notes) ? b.notes : [];
+  $('ubotnotes').hidden = !(b.newer && notes.length);
+  $('ubotnotesh').textContent = 'Что нового в ' + (b.latest || '');
+  $('ubotnotelist').replaceChildren(...notes.map(n => { const li = document.createElement('li'); li.textContent = n; return li; }));
+  const go = $('ubotgo');
+  go.hidden = !b.newer || restartTo !== null;
+  go.textContent = 'Обновить до ' + (b.latest || '');
+  go.disabled = !b.can;
+  if (restartTo === null) {
+    if (b.error) show($('ubotmsg'), b.error, true);
+    else if (b.newer && !b.can) show($('ubotmsg'), 'Кнопкой не обновить: бот запущен не из папки установки', true);
+    else show($('ubotmsg'), '');
+  }
+  if (okGitHub(b.url)) $('ubotgh').href = b.url;
+  $('usdyv').textContent = s.version || 'версия неизвестна';
+  if (s.error) pill($('usdypill'), 'не проверить', 'warn');
+  else if (s.newer) pill($('usdypill'), 'Доступна ' + s.tag, 'acc');
+  else pill($('usdypill'), 'Актуальная', 'ok');
+  if (okGitHub(s.url)) $('usdygh').href = s.url;
+  const sgo = $('usdygo');
+  sgo.hidden = !s.newer || job.busy;
+  sgo.textContent = 'Поставить ' + (s.tag || '');
+  const out = $('usdyout');
+  if (job.busy) {
+    busy($('usdymsg'), 'Ставлю ' + job.tag + '… до 5 минут, музыка на это время встанет');
+    out.hidden = true;
+  } else if (job.ok !== undefined) {
+    show($('usdymsg'), job.ok ? 'soundiya ' + job.tag + ': установлено' : 'soundiya ' + job.tag + ': не установлено', !job.ok);
+    out.hidden = !job.text; out.textContent = job.text || '';
+  } else if (s.error) show($('usdymsg'), s.error, true);
+  else if (s.newer && s.state === false) show($('usdymsg'), 'В этой версии нет STATE: карточка и очередь в боте работать не будут', true);
+  else show($('usdymsg'), '');
+}
+async function loadUpdates(check) {
+  const r = await api('/api/updates', check ? { do: 'check' } : undefined);
+  if (r.error) { show($('updmsg'), r.error, true); return false; }
+  show($('updmsg'), '');
+  renderUpdates(r);
+  return true;
+}
+$('updcheck').addEventListener('click', async () => {
+  const b = $('updcheck');
+  b.disabled = true; busy($('updmsg'), 'Проверяю…');
+  const ok = await loadUpdates(true);
+  b.disabled = false;
+  if (ok) show($('updmsg'), 'Проверено');
+});
+// The bot's update: it restarts, the page waits for the new version and reloads (its script may be new).
+async function waitRestart() {
+  if (restartTo === null) return;
+  const s = await api('/api/station');
+  if (s.bot === restartTo) {
+    show($('ubotmsg'), 'Бот обновлён до ' + restartTo + '. Обновляю страницу…');
+    setTimeout(() => location.reload(), 1500);
+    return;
+  }
+  if (Date.now() - restartSince > 180000) {
+    show($('ubotmsg'), 'Новая версия не ответила за 3 минуты: итог — в Telegram', true);
+    restartTo = null;
+    return;
+  }
+  setTimeout(waitRestart, 3000);
+}
+$('ubotgo').addEventListener('click', async () => {
+  const b = $('ubotgo');
+  b.disabled = true; busy($('ubotmsg'), 'Скачиваю и проверяю SHA-256…');
+  const r = await api('/api/updates', { do: 'bot' });
+  if (r.error && r.error !== 'нет связи с колонкой') { show($('ubotmsg'), r.error, true); b.disabled = false; return; }
+  restartTo = r.restart || (upd && upd.bot && upd.bot.latest) || null;
+  restartSince = Date.now();
+  b.hidden = true;
+  busy($('ubotmsg'), r.ok || 'Бот перезапускается…');
+  setTimeout(waitRestart, 4000);
+});
+$('usdygo').addEventListener('click', async () => {
+  const b = $('usdygo');
+  b.disabled = true;
+  const r = await api('/api/updates', { do: 'soundiya' });
+  b.disabled = false;
+  if (r.error) { show($('usdymsg'), r.error, true); return; }
+  renderUpdates(r);
+});
+// A new PIN: two presses; every browser, this one too, is signed out.
+$('newpin').addEventListener('click', async () => {
+  const b = $('newpin');
+  if (!b.classList.contains('sure')) {
+    b.classList.add('sure'); b.lastChild.textContent = 'Точно? Все браузеры выйдут';
+    setTimeout(() => { b.classList.remove('sure'); b.lastChild.textContent = 'Новый PIN'; }, 4000);
+    return;
+  }
+  b.disabled = true; busy($('pinmsg'), 'Меняю PIN…');
+  const r = await api('/api/pin', {});
+  b.disabled = false; b.classList.remove('sure'); b.lastChild.textContent = 'Новый PIN';
+  if (r.error) { show($('pinmsg'), r.error, true); return; }
+  show($('pinmsg'), '');
+  showLogin();
+  show($('loginmsg'), r.ok);
+});
+
+// What the open page of «Система» keeps current.
+function refreshSystem() {
+  if (view === 'charts' && Date.now() - chartsAt > 30000) loadCharts();
+  if (view === 'logs' && logAuto) loadLogs();
+  if (view === 'updates' && upd && upd.job && upd.job.busy) loadUpdates();
+}
 
 // ---- start ----
 let started = false;

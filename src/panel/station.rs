@@ -43,6 +43,33 @@ pub struct Stats {
     pub bot: &'static str,
 }
 
+/// `points` as at most `max`, each the average of a run of them; a number missing from a whole
+/// run stays missing.
+fn thin(points: &[Point], max: usize) -> Vec<Point> {
+    if points.len() <= max || max == 0 {
+        return points.to_vec();
+    }
+    let run = points.len().div_ceil(max);
+    points
+        .chunks(run)
+        .map(|run| {
+            let average = |f: fn(&Point) -> Option<f32>| {
+                let values: Vec<f32> = run.iter().filter_map(f).collect();
+                (!values.is_empty()).then(|| values.iter().sum::<f32>() / values.len() as f32)
+            };
+            let percent = |f: fn(&Point) -> Option<f32>| average(f).map(|v| v.round() as u8);
+            Point {
+                at: run[run.len() - 1].at,
+                cpu: percent(|p| p.cpu.map(f32::from)),
+                own: percent(|p| p.own.map(f32::from)),
+                mem: percent(|p| p.mem.map(f32::from)),
+                wifi: average(|p| p.wifi.map(|w| w as f32)).map(|v| v.round() as i32),
+                temp: average(|p| p.temp).map(|t| (t * 10.0).round() / 10.0),
+            }
+        })
+        .collect()
+}
+
 /// Processor time from `/proc/stat`: all of it, and the idle part (waiting for disks included).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct CpuTimes {
@@ -56,6 +83,8 @@ pub struct Point {
     /// Unix time, seconds.
     pub at: u64,
     pub cpu: Option<u8>,
+    /// soundiya's and this bot's part of the processor, %.
+    pub own: Option<u8>,
     /// Memory in use, % of all.
     pub mem: Option<u8>,
     pub wifi: Option<i32>,
@@ -125,6 +154,7 @@ impl Sampler {
         let point = Point {
             at: now,
             cpu: stats.cpu,
+            own: stats.own,
             mem,
             wifi: stats.wifi,
             temp: stats.temp,
@@ -144,6 +174,19 @@ impl Sampler {
             .skip(history.len().saturating_sub(n))
             .copied()
             .collect()
+    }
+
+    /// The points of the last `seconds`, at most `max` of them: when there are more, each
+    /// shown point is the average of a run of them (the latest run's time).
+    pub fn range(&self, seconds: u64, max: usize) -> Vec<Point> {
+        let now = crate::ask::clock::now();
+        let history = self.history.lock().unwrap();
+        let points: Vec<Point> = history
+            .iter()
+            .filter(|p| p.at + seconds >= now)
+            .copied()
+            .collect();
+        thin(&points, max)
     }
 
     fn sample_now(&self) -> Option<CpuSample> {
@@ -413,6 +456,32 @@ mod tests {
             sampler.note(&stats);
         }
         assert_eq!(sampler.recent(usize::MAX).len(), HISTORY);
+    }
+
+    #[test]
+    fn long_ranges_are_averaged() {
+        let point = |at, cpu| Point {
+            at,
+            cpu: Some(cpu),
+            own: None,
+            mem: Some(50),
+            wifi: Some(-60 - 2 * (at % 2) as i32),
+            temp: Some(40.0 + at as f32 / 10.0),
+        };
+        let points: Vec<Point> = (0..10).map(|i| point(i, (i * 10) as u8)).collect();
+        assert_eq!(thin(&points, 10), points);
+        assert_eq!(thin(&points, 0), points);
+        let five = thin(&points, 5);
+        assert_eq!(five.len(), 5);
+        assert_eq!(five[0].at, 1);
+        assert_eq!(five[0].cpu, Some(5));
+        assert_eq!(five[4].cpu, Some(85));
+        assert_eq!(five[0].own, None);
+        assert_eq!(five[0].wifi, Some(-61));
+        assert_eq!(five[0].temp, Some(40.1));
+        // 10 into at most 4: runs of 3, the last one shorter.
+        let four = thin(&points, 4);
+        assert_eq!(four.iter().map(|p| p.at).collect::<Vec<_>>(), [2, 5, 8, 9]);
     }
 
     #[test]

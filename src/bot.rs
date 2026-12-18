@@ -285,6 +285,172 @@ impl Bot {
         self.save_access()
     }
 
+    /// The names «Логи» masks besides numbers and addresses: listeners', owners' first names.
+    pub fn known_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = (self.access.lock().unwrap().listeners.iter())
+            .map(|l| l.name.clone())
+            .collect();
+        names.extend(
+            self.owner_names
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(_, n)| n.clone()),
+        );
+        names
+    }
+
+    /// Where the bot's and soundiya's logs are.
+    pub fn log_paths(&self) -> (&str, &str) {
+        (&self.config.bot_log, &self.config.soundiya_log)
+    }
+
+    /// Sends the owners a file (the panel's report).
+    pub async fn send_owners_file(
+        &self,
+        name: &str,
+        bytes: &[u8],
+        caption: &str,
+    ) -> Result<(), String> {
+        let mut problem = Some("в config.json нет владельцев".to_owned());
+        for &owner in &self.config.users {
+            match self.api.send_document(owner, name, bytes, caption).await {
+                Ok(_) => problem = None,
+                Err(e) => {
+                    eprintln!("telegram: report: {e}");
+                    problem.get_or_insert(format!("Telegram: {e}"));
+                }
+            }
+        }
+        problem.map_or(Ok(()), Err)
+    }
+
+    /// The panel's «Обновления»: the bot's and soundiya's latest releases and the installed
+    /// soundiya; `None` when update checks are off (`"updates": false`).
+    pub async fn releases(
+        &self,
+    ) -> Option<(
+        Result<BotRelease, String>,
+        Result<Release, String>,
+        Option<updates::Installed>,
+    )> {
+        let github = self.github.as_ref()?;
+        Some(tokio::join!(
+            github.bot_latest(),
+            github.latest(),
+            updates::installed(&self.config.soundiya_bin)
+        ))
+    }
+
+    /// Whether this bot can replace itself (it runs from where install.sh put it).
+    pub fn can_update_itself(&self) -> bool {
+        selfupdate::installed(&self.config.install_dir)
+    }
+
+    /// The bot's update, started in the panel: as the button in Telegram does it. The first
+    /// owner gets a message about it, which the new version edits with the outcome. `Ok`: the
+    /// version being installed (this bot stops in a moment).
+    pub async fn update_bot_from_panel(&self, tag: &str) -> Result<String, String> {
+        if self.updating.swap(true, Ordering::AcqRel) {
+            return Err("уже обновляется, подожди".into());
+        }
+        let result = self.update_bot_for_panel(tag).await;
+        if result.is_err() {
+            self.updating.store(false, Ordering::Release);
+        }
+        result
+    }
+
+    async fn update_bot_for_panel(&self, tag: &str) -> Result<String, String> {
+        let github = self
+            .github
+            .as_ref()
+            .ok_or("проверка обновлений выключена")?;
+        let owner = *self
+            .config
+            .users
+            .first()
+            .ok_or("в config.json нет владельца")?;
+        let wait = format!(
+            "⏳ Обновляю бота до {} из веб-панели: скачиваю, проверяю SHA-256… Бот перезапустится, музыка не прервётся.",
+            view::esc(version_of(tag))
+        );
+        let message = match self.api.send(owner, &wait, None, true).await {
+            Ok(m) => m.message_id,
+            Err(e) => {
+                eprintln!("telegram: update from the panel: {e}");
+                0
+            }
+        };
+        match selfupdate::start(github, &self.config, tag, owner, message).await {
+            Ok(to) => {
+                eprintln!("self-update: {VERSION} → {to}: handed to the watchdog (from the panel)");
+                let text = format!(
+                    "⏳ Ставлю {}, бот перезапускается… Напишу здесь, как только поднимется (до {}).",
+                    view::esc(&to),
+                    spoken_wait(self.config.update_wait)
+                );
+                let _ = self.api.edit(owner, message, &text, None).await;
+                Ok(to)
+            }
+            Err(e) => {
+                eprintln!("self-update: {e}");
+                let text = format!("❌ Бот не обновлён: {}", view::esc(&e));
+                let _ = self.api.edit(owner, message, &text, None).await;
+                Err(e)
+            }
+        }
+    }
+
+    /// Installs soundiya's release `tag` for the panel, as the button in Telegram does (the
+    /// music pauses for it): what happened, in words and the autoupdater's output.
+    pub async fn install_soundiya(&self, tag: &str) -> Result<String, String> {
+        if self.updating.swap(true, Ordering::AcqRel) {
+            return Err("уже выполняется установка, подожди".into());
+        }
+        // The autoupdater waits for a pause in the music; give it one.
+        let _ = self.command("PAUSE", "").await;
+        let result = match &self.github {
+            Some(github) => github.install(tag, &self.config.autoupdate).await,
+            None => Err("проверка обновлений выключена".to_owned()),
+        };
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let state = self.state().await;
+        self.updating.store(false, Ordering::Release);
+        self.wake.notify_one();
+        let output = result.map_err(|e| format!("Не получилось.\n{}", e.trim()))?;
+        let output = output.trim();
+        Ok(match state {
+            Ok(_) => format!("Готово, бот работает полностью.\n{output}"),
+            Err(e) if e.contains("STATE") => format!(
+                "Установлено, но в этой версии нет STATE: карточка и очередь в боте не работают. Вернуть прежнюю — /updates в Telegram.\n{output}"
+            ),
+            Err(e) => format!("Выполнено, но soundiya: {e}\n{output}"),
+        })
+    }
+
+    /// A new PIN from the panel itself: every browser is signed out, the owners get the PIN in
+    /// Telegram, as /admin shows it.
+    pub async fn new_panel_pin(&self) -> Result<(), String> {
+        let pin = {
+            let mut auth = self.panel.auth.lock().unwrap();
+            auth.new_pin()?;
+            auth.pin().to_owned()
+        };
+        let text = format!(
+            "🔑 Новый PIN веб-панели: <tg-spoiler>{}</tg-spoiler>\n\
+             Сменён в самой панели, все браузеры вышли. Адрес: {}",
+            view::esc(&pin),
+            view::esc(&self.panel.address())
+        );
+        for &owner in &self.config.users {
+            if let Err(e) = self.api.send(owner, &text, None, true).await {
+                eprintln!("telegram: new PIN: {e}");
+            }
+        }
+        Ok(())
+    }
+
     /// How many Gemini keys there are and how many rest at a limit (never the keys).
     pub fn gemini_keys(&self) -> crate::panel::settings::Keys {
         let (keys, error) = self.ask.pool.status();

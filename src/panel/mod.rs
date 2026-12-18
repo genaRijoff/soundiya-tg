@@ -4,8 +4,10 @@
 //! owner sees there. It talks to soundiya through the bot, like the chat does.
 pub mod auth;
 pub mod http;
+pub mod logs;
 pub mod settings;
 pub mod station;
+pub mod system;
 
 use crate::{bot::Bot, soundiya::Entry};
 use auth::Login;
@@ -87,6 +89,11 @@ pub struct Panel {
     asking: AtomicBool,
     /// soundiya's version as last asked, and when.
     soundiya_version: Mutex<Option<(Instant, Option<String>)>>,
+    /// «Обновления»: what GitHub said and when; soundiya's install started here.
+    releases: Mutex<Option<(Instant, serde_json::Value)>>,
+    job: Mutex<system::Job>,
+    /// When a report last went to Telegram.
+    report_sent: Mutex<Option<Instant>>,
     port: u16,
 }
 
@@ -102,6 +109,9 @@ impl Panel {
             chat: Mutex::default(),
             asking: AtomicBool::new(false),
             soundiya_version: Mutex::default(),
+            releases: Mutex::default(),
+            job: Mutex::default(),
+            report_sent: Mutex::default(),
             port,
         }
     }
@@ -360,6 +370,24 @@ async fn route(bot: &Arc<Bot>, request: &http::Request, body: &[u8], peer: IpAdd
             },
             Err(_) => error("400 Bad Request", "непонятная команда"),
         },
+        ("POST", "/api/stats") => match serde_json::from_slice::<system::Stats>(body) {
+            Ok(ask) => system::stats(bot, ask).await,
+            Err(_) => error("400 Bad Request", "непонятный период"),
+        },
+        ("POST", "/api/logs") => match serde_json::from_slice::<system::Logs>(body) {
+            Ok(ask) => system::logs(bot, ask),
+            Err(_) => error("400 Bad Request", "непонятный запрос лога"),
+        },
+        ("POST", "/api/report") => match serde_json::from_slice::<system::Report>(body) {
+            Ok(ask) => system::report(bot, ask).await,
+            Err(_) => error("400 Bad Request", "непонятный отчёт"),
+        },
+        ("GET", "/api/updates") => system::updates(bot, false).await,
+        ("POST", "/api/updates") => match serde_json::from_slice::<system::UpdateAction>(body) {
+            Ok(action) => system::update_action(bot, action).await,
+            Err(_) => error("400 Bad Request", "непонятное действие"),
+        },
+        ("POST", "/api/pin") => system::new_pin(bot).await,
         ("POST", "/api/list") => match serde_json::from_slice::<List>(body) {
             Ok(list) => match listing(bot, list).await {
                 Ok(text) => json("200 OK", &text),

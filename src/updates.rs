@@ -110,6 +110,9 @@ pub async fn installed(bin: &str) -> Option<Installed> {
 pub struct BotRelease {
     pub tag: String,
     pub url: String,
+    /// Its title and notes ("0.1.27 — …", the list of changes), for the panel.
+    pub title: String,
+    pub notes: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -227,6 +230,10 @@ pub struct GitHub {
 struct LatestRelease {
     tag_name: String,
     html_url: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    body: Option<String>,
 }
 
 impl GitHub {
@@ -316,6 +323,8 @@ impl GitHub {
         Ok(BotRelease {
             tag: latest.tag_name,
             url: latest.html_url,
+            title: latest.name.unwrap_or_default(),
+            notes: latest.body.unwrap_or_default(),
         })
     }
 
@@ -548,6 +557,8 @@ mod tests {
         let bot = |tag: &str| BotRelease {
             tag: tag.into(),
             url: format!("https://x/{tag}"),
+            title: String::new(),
+            notes: String::new(),
         };
         let mut seen = Seen::default();
         assert!(bot_news(&seen, Some(&bot("v0.1.19")), "0.1.19").is_none());

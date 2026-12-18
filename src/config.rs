@@ -84,6 +84,19 @@ pub struct Config {
     /// Text models for answers in Alice's voice; `ask::TEXT_MODELS` if unset.
     #[serde(default)]
     pub gemini_text_models: Option<Vec<String>>,
+    /// The bot's and soundiya's logs, as their run.sh write them, for the panel's «Логи»; only
+    /// tests change them.
+    #[serde(default = "default_bot_log")]
+    pub bot_log: String,
+    #[serde(default = "default_soundiya_log")]
+    pub soundiya_log: String,
+}
+
+fn default_bot_log() -> String {
+    "/tmp/soundiya-tg.log".to_owned()
+}
+fn default_soundiya_log() -> String {
+    "/tmp/soundiya.log".to_owned()
 }
 
 fn default_panel_port() -> u16 {

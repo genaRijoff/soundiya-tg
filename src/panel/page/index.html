@@ -47,6 +47,11 @@
     <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
     <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 4v16h16"/><path d="M7 15l4-5 3 3 5-6"/></symbol>
+    <symbol id="i-log" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2.5"/><path d="M8 8h8M8 12h8M8 16h5"/></symbol>
+    <symbol id="i-upd" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></symbol>
+    <symbol id="i-dl" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5"/><path d="M5 19h14"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
     <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12 20 4l-6 16-2.5-6.5z"/></symbol>
     <symbol id="i-eq" viewBox="0 0 12 12"><rect fill="currentColor" stroke="none" x="0" y="5" width="3" height="7" rx="1"/><rect fill="currentColor" stroke="none" x="4.5" y="1" width="3" height="11" rx="1"/><rect fill="currentColor" stroke="none" x="9" y="3.5" width="3" height="8.5" rx="1"/></symbol>
     <symbol id="i-note" viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></symbol>
@@ -75,6 +80,10 @@
       <div class="side-h">Колонка</div>
       <a href="#station" data-view="station"><svg class="ic"><use href="#i-speaker"/></svg>Колонка</a>
       <a href="#connections" data-view="connections"><svg class="ic"><use href="#i-plug"/></svg>Подключения</a>
+      <div class="side-h">Система</div>
+      <a href="#charts" data-view="charts"><svg class="ic"><use href="#i-chart"/></svg>Графики</a>
+      <a href="#logs" data-view="logs"><svg class="ic"><use href="#i-log"/></svg>Логи</a>
+      <a href="#updates" data-view="updates"><svg class="ic"><use href="#i-upd"/></svg>Обновления</a>
     </nav>
     <div class="spacer"></div>
     <button class="navbtn logout" type="button"><svg class="ic"><use href="#i-logout"/></svg>Выйти</button>
@@ -347,8 +356,7 @@
         <div class="msg" id="tzmsg"></div>
       </section>
       <section class="card"><div class="card-h"><h2>Колонка</h2></div><dl class="about" id="about"></dl></section>
-      <p class="note">PIN меняется в Telegram: /admin → «🔑 Новый PIN» — после этого все браузеры выходят. Панель открывается только из домашней сети.</p>
-      <button class="btn logout" type="button"><svg class="ic"><use href="#i-logout"/></svg>Выйти из панели</button>
+      <p class="note">PIN и выход из панели — в «Обновлениях»: <a href="#updates">Доступ к панели</a>.</p>
     </section>
 
     <section class="page" id="page-connections">
@@ -382,6 +390,82 @@
         </section>
       </div>
     </section>
+
+    <section class="page" id="page-charts">
+      <header class="ph ph-row"><div class="ph-t"><h1>Графики</h1><p class="sub">Точка раз в 30 с за последние сутки. Хранятся только в памяти бота и начинаются заново после его перезапуска</p></div>
+        <div class="seg" id="rangeseg" role="group" aria-label="Период"><button type="button" data-range="900">15 мин</button><button type="button" data-range="3600">1 ч</button><button type="button" data-range="21600">6 ч</button><button type="button" data-range="86400">24 ч</button></div></header>
+      <p class="note top2" id="chartsnote" hidden></p>
+      <div class="cgrid">
+        <section class="card gcard" id="g-cpu">
+          <div class="ch-h"><b>Процессор</b><span class="ch-n">–</span></div>
+          <div class="ch-s"><span class="chsub">вся колонка и soundiya с ботом</span><span class="mm"></span></div>
+          <svg class="chart" viewBox="0 0 600 150" preserveAspectRatio="none" aria-hidden="true"></svg>
+          <div class="legend"><span>вся колонка</span><span class="b">soundiya и бот</span></div>
+        </section>
+        <section class="card gcard" id="g-temp">
+          <div class="ch-h"><b>Температура</b><span class="ch-n">–</span></div>
+          <div class="ch-s"><span class="chsub">процессор</span><span class="mm"></span></div>
+          <svg class="chart" viewBox="0 0 600 150" preserveAspectRatio="none" aria-hidden="true"></svg>
+        </section>
+        <section class="card gcard" id="g-mem">
+          <div class="ch-h"><b>Память</b><span class="ch-n">–</span></div>
+          <div class="ch-s"><span class="chsub">занято</span><span class="mm"></span></div>
+          <svg class="chart" viewBox="0 0 600 150" preserveAspectRatio="none" aria-hidden="true"></svg>
+        </section>
+        <section class="card gcard" id="g-wifi">
+          <div class="ch-h"><b>Wi‑Fi</b><span class="ch-n">–</span></div>
+          <div class="ch-s"><span class="chsub">ближе к нулю — лучше</span><span class="mm"></span></div>
+          <svg class="chart" viewBox="0 0 600 150" preserveAspectRatio="none" aria-hidden="true"></svg>
+        </section>
+      </div>
+    </section>
+
+    <section class="page" id="page-logs">
+      <header class="ph ph-row"><div class="ph-t"><h1>Логи</h1><p class="sub">Последние 400 строк. Личное закрыто масками: id и имена, адреса, @бот, фразы и вопросы, ключи</p></div>
+        <div class="seg" id="logsrc" role="group" aria-label="Чей лог"><button type="button" data-src="bot">Бот</button><button type="button" data-src="soundiya">soundiya</button></div></header>
+      <section class="card">
+        <div class="ltool">
+          <label class="lsearch"><svg class="ic"><use href="#i-search"/></svg><input type="search" id="logq" placeholder="Найти в логе" aria-label="Найти в логе" autocomplete="off" maxlength="100"></label>
+          <div class="seg" id="logkind" role="group" aria-label="Какие строки"><button type="button" data-problems="0">Все строки</button><button type="button" data-problems="1">Только ошибки</button></div>
+          <label class="lsw"><button class="switch sm" type="button" role="switch" id="logauto" aria-checked="true" aria-label="Обновлять сами"><i></i></button><span>Обновлять сами</span></label>
+          <button class="btn sm" type="button" id="logcopy"><svg class="ic"><use href="#i-copy"/></svg>Скопировать</button>
+          <button class="btn sm" type="button" id="reportfile"><svg class="ic"><use href="#i-dl"/></svg>Отчёт файлом</button>
+          <button class="btn sm acc" type="button" id="reporttg"><svg class="ic"><use href="#i-tg"/></svg>Отчёт в Telegram</button>
+        </div>
+        <div class="msg" id="logmsg"></div>
+        <div class="logbox" id="logbox" tabindex="0" role="log" aria-label="Строки лога"></div>
+        <div class="lfoot"><span id="loginfo"></span><span>Отчёт: версии, состояние, графики за час и 200 последних строк обоих логов — с теми же масками</span></div>
+      </section>
+    </section>
+
+    <section class="page" id="page-updates">
+      <header class="ph"><div class="ph-t"><h1>Обновления</h1><p class="sub" id="updsub">Релизы на GitHub</p></div><button class="btn sm" type="button" id="updcheck"><svg class="ic"><use href="#i-upd"/></svg>Проверить</button></header>
+      <div class="msg top" id="updmsg"></div>
+      <div class="ucards">
+        <section class="card" id="u-bot">
+          <span class="eyebrow">Бот soundiya-tg</span>
+          <div class="uv"><strong id="ubotv">–</strong><span class="pill" id="ubotpill" hidden></span></div>
+          <div class="notes" id="ubotnotes" hidden><b id="ubotnotesh">Что нового</b><ul id="ubotnotelist"></ul></div>
+          <div class="ubtns"><button class="btn acc" type="button" id="ubotgo" hidden></button><a class="btn" id="ubotgh" href="https://github.com/genaRijoff/soundiya-tg/releases" target="_blank" rel="noopener noreferrer"><svg class="ic"><use href="#i-open"/></svg>GitHub</a></div>
+          <div class="msg" id="ubotmsg"></div>
+          <p class="uhow">Обновление — как кнопкой в Telegram: проверка SHA-256, не поднялась за 2 минуты — вернётся прежняя версия. Об итоге бот напишет в Telegram, панель переподключится сама.</p>
+        </section>
+        <section class="card" id="u-sdy">
+          <span class="eyebrow">soundiya</span>
+          <div class="uv"><strong id="usdyv">–</strong><span class="pill" id="usdypill" hidden></span></div>
+          <p class="uhow">Сборка форка: новая версия автора с нашими патчами. Ставит автообновлятор колонки: музыка на время встанет, в конце — короткий гудок проверки звука.</p>
+          <div class="ubtns"><button class="btn acc" type="button" id="usdygo" hidden></button><a class="btn" id="usdygh" href="https://github.com/genaRijoff/soundiya/releases" target="_blank" rel="noopener noreferrer"><svg class="ic"><use href="#i-open"/></svg>GitHub</a></div>
+          <div class="msg" id="usdymsg"></div>
+          <pre class="uout" id="usdyout" hidden></pre>
+        </section>
+      </div>
+      <section class="card pincard">
+        <div class="card-h"><h2>Доступ к панели</h2></div>
+        <p>PIN из 6 цифр. «Новый PIN» выкидывает все браузеры, этот тоже; сам PIN придёт тебе в Telegram. Панель открывается только из домашней сети.</p>
+        <div class="pinrow"><button class="btn" type="button" id="newpin"><svg class="ic"><use href="#i-key"/></svg>Новый PIN</button><button class="btn logout" type="button"><svg class="ic"><use href="#i-logout"/></svg>Выйти из панели</button></div>
+        <div class="msg" id="pinmsg"></div>
+      </section>
+    </section>
   </main>
 
   <div class="mini" id="mini" hidden>
@@ -396,6 +480,9 @@
 
   <div class="moremenu" id="moremenu" hidden>
     <a href="#connections"><svg class="ic"><use href="#i-plug"/></svg>Подключения</a>
+    <a href="#charts"><svg class="ic"><use href="#i-chart"/></svg>Графики</a>
+    <a href="#logs"><svg class="ic"><use href="#i-log"/></svg>Логи</a>
+    <a href="#updates"><svg class="ic"><use href="#i-upd"/></svg>Обновления</a>
     <button class="logout" type="button"><svg class="ic"><use href="#i-logout"/></svg>Выйти</button>
   </div>
   <nav class="tabs" aria-label="Разделы">

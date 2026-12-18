@@ -1,10 +1,25 @@
 //! soundiya-tg: a Telegram remote for soundiya, running on the speaker next to it.
 //! It only connects out (long polling), so nothing listens on the network.
+
+// What the bot prints is its log: while it runs, each line starts with the time (`logs`).
+// Defined before the modules, these take the place of std's macros in all of them.
+macro_rules! eprintln {
+    ($($arg:tt)*) => {
+        $crate::logs::err(format_args!($($arg)*))
+    };
+}
+macro_rules! println {
+    ($($arg:tt)*) => {
+        $crate::logs::out(format_args!($($arg)*))
+    };
+}
+
 mod access;
 mod admin;
 mod ask;
 mod bot;
 mod config;
+mod logs;
 mod panel;
 mod selfupdate;
 mod soundiya;
@@ -249,6 +264,7 @@ fn run(config_path: PathBuf, socket: PathBuf) -> ExitCode {
         Ok(runtime) => runtime,
         Err(e) => return fail(&e),
     };
+    logs::stamp_lines();
     let result = runtime.block_on(async {
         let config = config::Config::load(&config_path)?;
         let api = telegram::Api::new(&config.api, &config.token)?;
