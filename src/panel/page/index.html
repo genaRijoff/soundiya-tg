@@ -19,7 +19,7 @@
   <defs>
     <symbol id="i-home" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></symbol>
     <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18h10.5a3.5 3.5 0 0 0 .4-6.98A5.5 5.5 0 0 0 7.3 10 4 4 0 0 0 7 18z"/></symbol>
-    <symbol id="i-speaker" viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18" rx="3"/><circle cx="12" cy="14" r="3"/><path d="M12 7.5h.01"/></symbol>
+    <symbol id="i-speaker" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3"/></symbol>
     <symbol id="i-logout" viewBox="0 0 24 24"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/><path d="M10 16l-4-4 4-4"/><path d="M6 12h10"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></symbol>
     <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
@@ -46,7 +46,6 @@
     <symbol id="i-plug" viewBox="0 0 24 24"><path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></symbol>
     <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
-    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></symbol>
     <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 4v16h16"/><path d="M7 15l4-5 3 3 5-6"/></symbol>
     <symbol id="i-log" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2.5"/><path d="M8 8h8M8 12h8M8 16h5"/></symbol>
     <symbol id="i-upd" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></symbol>
@@ -79,11 +78,6 @@
       <a href="#assistant" data-view="assistant"><svg class="ic"><use href="#i-spark"/></svg>Gemini</a>
       <div class="side-h">Колонка</div>
       <a href="#station" data-view="station"><svg class="ic"><use href="#i-speaker"/></svg>Колонка</a>
-      <a href="#connections" data-view="connections"><svg class="ic"><use href="#i-plug"/></svg>Подключения</a>
-      <div class="side-h">Система</div>
-      <a href="#charts" data-view="charts"><svg class="ic"><use href="#i-chart"/></svg>Графики</a>
-      <a href="#logs" data-view="logs"><svg class="ic"><use href="#i-log"/></svg>Логи</a>
-      <a href="#updates" data-view="updates"><svg class="ic"><use href="#i-upd"/></svg>Обновления</a>
     </nav>
     <div class="spacer"></div>
     <button class="navbtn logout" type="button"><svg class="ic"><use href="#i-logout"/></svg>Выйти</button>
@@ -110,7 +104,6 @@
           </form>
         </section>
         <div class="jrail">
-          <section class="card"><div class="card-h"><h2>Состояние</h2></div><dl class="about st" id="hstate"></dl></section>
           <section class="card hp" id="hplayer" data-state="idle" aria-label="Сейчас играет">
             <div class="hp-top">
               <a class="hp-cover" href="#player" aria-label="Открыть плеер"><img id="hpcover" alt="" hidden><svg class="ic glyph"><use href="#i-note"/></svg></a>
@@ -133,6 +126,7 @@
               <button class="icon sm" id="hvolup" type="button" aria-label="Громче"><svg class="ic"><use href="#i-plus"/></svg></button>
             </div>
           </section>
+          <section class="card"><div class="card-h"><h2>Состояние</h2></div><dl class="about st" id="hstate"></dl></section>
         </div>
       </div>
     </section>
@@ -168,13 +162,6 @@
               <div class="msg" id="homemsg"></div>
             </section>
             <div class="card notice" id="mineout" hidden>Плейлисты и избранное появятся после входа в SoundCloud на колонке: <code>soundiya login</code>.</div>
-            <div id="minein" hidden>
-              <section class="card shelfbox" id="playlistbox">
-                <div class="card-h"><h2>Плейлисты</h2></div>
-                <div class="shelf" id="playlists"></div>
-                <div class="empty" id="playlistsempty">Загружаю…</div>
-              </section>
-            </div>
             <div class="cols">
               <section class="card listbox" id="likesbox" hidden>
                 <div class="card-h"><h2>Избранное <small class="cnt" id="likescount"></small></h2><div class="shelfnav"><button class="playall" type="button" title="Включить все" aria-label="Включить все" id="likesall"><svg class="ic"><use href="#i-play"/></svg></button></div></div>
@@ -192,6 +179,13 @@
                 <button class="more" type="button" hidden>Показать все</button>
               </section>
             </div>
+            <div id="minein" hidden>
+              <section class="card shelfbox" id="playlistbox">
+                <div class="card-h"><h2>Плейлисты</h2></div>
+                <div class="shelf" id="playlists"></div>
+                <div class="empty" id="playlistsempty">Загружаю…</div>
+              </section>
+            </div>
           </div>
 
           <div id="src-yt" hidden>
@@ -204,11 +198,6 @@
               <a class="btn sm" href="#connections">Войти в YouTube</a>
             </div>
             <div id="ytin" hidden>
-              <section class="card shelfbox" id="ytplbox">
-                <div class="card-h"><h2>Плейлисты</h2></div>
-                <div class="shelf" id="ytplaylists"></div>
-                <div class="empty" id="ytplempty">Загружаю…</div>
-              </section>
               <div class="cols">
                 <section class="card listbox" id="ytsubsbox">
                   <div class="card-h"><h2>Подписки <small class="cnt">новое</small></h2><div class="shelfnav"><button class="playall" type="button" title="Включить все" aria-label="Включить все"><svg class="ic"><use href="#i-play"/></svg></button></div></div>
@@ -223,6 +212,11 @@
                   <div class="msg"></div><ul class="list"></ul><div class="empty">Загружаю…</div><button class="more" type="button" hidden>Показать все</button>
                 </section>
               </div>
+              <section class="card shelfbox" id="ytplbox">
+                <div class="card-h"><h2>Плейлисты</h2></div>
+                <div class="shelf" id="ytplaylists"></div>
+                <div class="empty" id="ytplempty">Загружаю…</div>
+              </section>
             </div>
           </div>
         </div>
@@ -349,6 +343,13 @@
 
     <section class="page" id="page-station">
       <header class="ph"><div class="ph-t"><h1>Колонка</h1><p class="sub"><i class="dot" id="statusdot" aria-hidden="true"></i><span id="status">Яндекс Станция Мини</span></p></div></header>
+      <nav class="ktabs" id="ktabs" aria-label="Разделы колонки">
+        <a href="#station" data-part="station"><svg class="ic"><use href="#i-speaker"/></svg>Общее</a>
+        <a href="#connections" data-part="connections"><svg class="ic"><use href="#i-plug"/></svg>Подключения</a>
+        <a href="#charts" data-part="charts"><svg class="ic"><use href="#i-chart"/></svg>Графики</a>
+        <a href="#logs" data-part="logs"><svg class="ic"><use href="#i-log"/></svg>Логи</a>
+        <a href="#updates" data-part="updates"><svg class="ic"><use href="#i-upd"/></svg>Обновления</a>
+      </nav>
       <section class="card tzcard">
         <div class="card-h"><h2>Время</h2></div>
         <label class="f"><span>Часовой пояс</span><select id="tzsel"></select></label>
@@ -360,7 +361,7 @@
     </section>
 
     <section class="page" id="page-connections">
-      <header class="ph"><div class="ph-t"><h1>Подключения</h1><p class="sub">Ключи и пароли хранятся только на колонке и в браузер не отдаются</p></div></header>
+      <header class="ph"><div class="ph-t"><h1>Колонка</h1><p class="sub">Ключи и пароли хранятся только на колонке и в браузер не отдаются</p></div></header>
       <div class="conns">
         <section class="card conn">
           <div class="conn-h"><span class="badge"><svg class="ic"><use href="#i-cloud"/></svg></span><b>SoundCloud</b></div>
@@ -392,7 +393,7 @@
     </section>
 
     <section class="page" id="page-charts">
-      <header class="ph ph-row"><div class="ph-t"><h1>Графики</h1><p class="sub">Точка раз в 30 с за последние сутки. Хранятся только в памяти бота и начинаются заново после его перезапуска</p></div>
+      <header class="ph ph-row"><div class="ph-t"><h1>Колонка</h1><p class="sub">Точка раз в 30 с за последние сутки. Хранятся только в памяти бота и начинаются заново после его перезапуска</p></div>
         <div class="seg" id="rangeseg" role="group" aria-label="Период"><button type="button" data-range="900">15 мин</button><button type="button" data-range="3600">1 ч</button><button type="button" data-range="21600">6 ч</button><button type="button" data-range="86400">24 ч</button></div></header>
       <p class="note top2" id="chartsnote" hidden></p>
       <div class="cgrid">
@@ -421,7 +422,7 @@
     </section>
 
     <section class="page" id="page-logs">
-      <header class="ph ph-row"><div class="ph-t"><h1>Логи</h1><p class="sub">Последние 400 строк. Личное закрыто масками: id и имена, адреса, @бот, фразы и вопросы, ключи</p></div>
+      <header class="ph ph-row"><div class="ph-t"><h1>Колонка</h1><p class="sub">Последние 400 строк. Личное закрыто масками: id и имена, адреса, @бот, фразы и вопросы, ключи</p></div>
         <div class="seg" id="logsrc" role="group" aria-label="Чей лог"><button type="button" data-src="bot">Бот</button><button type="button" data-src="soundiya">soundiya</button></div></header>
       <section class="card">
         <div class="ltool">
@@ -439,7 +440,7 @@
     </section>
 
     <section class="page" id="page-updates">
-      <header class="ph"><div class="ph-t"><h1>Обновления</h1><p class="sub" id="updsub">Релизы на GitHub</p></div><button class="btn sm" type="button" id="updcheck"><svg class="ic"><use href="#i-upd"/></svg>Проверить</button></header>
+      <header class="ph"><div class="ph-t"><h1>Колонка</h1><p class="sub" id="updsub">Релизы на GitHub</p></div><button class="btn sm" type="button" id="updcheck"><svg class="ic"><use href="#i-upd"/></svg>Проверить</button></header>
       <div class="msg top" id="updmsg"></div>
       <div class="ucards">
         <section class="card" id="u-bot">
@@ -478,19 +479,11 @@
     <span class="mini-bar"><i id="miniprogress"></i></span>
   </div>
 
-  <div class="moremenu" id="moremenu" hidden>
-    <a href="#connections"><svg class="ic"><use href="#i-plug"/></svg>Подключения</a>
-    <a href="#charts"><svg class="ic"><use href="#i-chart"/></svg>Графики</a>
-    <a href="#logs"><svg class="ic"><use href="#i-log"/></svg>Логи</a>
-    <a href="#updates"><svg class="ic"><use href="#i-upd"/></svg>Обновления</a>
-    <button class="logout" type="button"><svg class="ic"><use href="#i-logout"/></svg>Выйти</button>
-  </div>
   <nav class="tabs" aria-label="Разделы">
     <a href="#home" data-tab="home"><svg class="ic"><use href="#i-home"/></svg><span>Главная</span></a>
     <a href="#player" data-tab="player"><svg class="ic"><use href="#i-music"/></svg><span>Плеер</span></a>
     <a href="#assistant" data-tab="assistant"><svg class="ic"><use href="#i-spark"/></svg><span>Gemini</span></a>
-    <a href="#station" data-tab="station connections"><svg class="ic"><use href="#i-speaker"/></svg><span>Колонка</span></a>
-    <button type="button" id="morebtn" aria-expanded="false"><svg class="ic"><use href="#i-more"/></svg><span>Ещё</span></button>
+    <a href="#station" data-tab="station connections charts logs updates"><svg class="ic"><use href="#i-speaker"/></svg><span>Колонка</span></a>
   </nav>
 </div>
 <script src="/app.js"></script>

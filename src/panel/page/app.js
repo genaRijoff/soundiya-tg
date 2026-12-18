@@ -17,6 +17,8 @@ const SHOWN = 5;          // rows of a list before «Показать все»
 const RECENT = 6;         // searches kept per source
 const SOURCES = { soundcloud: 'SoundCloud', youtube: 'YouTube' };
 const VIEWS = ['home', 'player', 'assistant', 'station', 'connections', 'charts', 'logs', 'updates'];
+// «Колонка»'s parts: one item in the menu, tabs at the top of the page.
+const STATION = ['station', 'connections', 'charts', 'logs', 'updates'];
 // Parts of the assistant's page that links on other pages point at: the card it scrolls to.
 const PARTS = { talk: 'talkcard', ask: 'askcard', keys: 'keyscard' };
 // Pages with the settings' save bar: no mini player over it.
@@ -122,11 +124,12 @@ function go(name) {
     a.classList.toggle('on', on);
     if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   };
-  document.querySelectorAll('[data-view]').forEach(a => mark(a, a.dataset.view === view));
+  const section = STATION.includes(view) ? 'station' : view;
+  document.querySelectorAll('[data-view]').forEach(a => mark(a, a.dataset.view === section));
   document.querySelectorAll('[data-tab]').forEach(a => mark(a, a.dataset.tab.split(' ').includes(view)));
   document.querySelectorAll('.page').forEach(p => p.classList.toggle('on', p.id === 'page-' + view));
+  if (section === 'station') placeTabs();
   closeSheet();
-  showMore(false);
   renderMini();
   refreshStation();
   if (view === 'home') { loadSettings(); loadChat(); }
@@ -139,10 +142,18 @@ function go(name) {
   if (part && name !== 'talk') requestAnimationFrame(() => $(part).scrollIntoView({ block: 'start' }));
   else window.scrollTo({ top: 0 });
 }
-// «Ещё» on a phone: the pages that have no tab of their own.
-function showMore(on) { $('moremenu').hidden = !on; $('morebtn').setAttribute('aria-expanded', String(on)); }
-$('morebtn').addEventListener('click', e => { e.stopPropagation(); showMore($('moremenu').hidden); });
-document.addEventListener('click', e => { if (!$('moremenu').hidden && !e.target.closest('#moremenu')) showMore(false); });
+// «Колонка»'s tabs go under the open part's heading; on a phone the open one is scrolled into sight.
+function placeTabs() {
+  const bar = $('ktabs');
+  $('page-' + view).querySelector('.ph').after(bar);
+  let open = null;
+  bar.querySelectorAll('a').forEach(a => {
+    const on = a.dataset.part === view;
+    a.classList.toggle('on', on);
+    if (on) { a.setAttribute('aria-current', 'page'); open = a; } else a.removeAttribute('aria-current');
+  });
+  if (open) bar.scrollLeft = open.offsetLeft - (bar.clientWidth - open.offsetWidth) / 2;
+}
 window.addEventListener('hashchange', () => go(location.hash.slice(1)));
 
 // ---- the whole player as a sheet over the page (on a phone) ----
