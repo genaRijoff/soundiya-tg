@@ -40,10 +40,11 @@
 @font-face { font-family: Inter; src: url(/inter-latin.woff2) format("woff2"); font-weight: 100 900; font-display: swap;
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
 
-/* Two looks, the system's setting chooses: light (white cards, graphite buttons, a violet ring)
-   and dark (glass over colour, blue buttons, a white ring). Every text pair is 4.5:1 or more. */
+/* Two looks, the system's setting or the button chooses (theme.js sets data-theme): light (white
+   cards, graphite buttons, a violet ring) and dark (glass over colour, blue buttons, a white
+   ring). Every text pair is 4.5:1 or more. */
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --page: #f5f5f7; --glow: none;
   --card: #fff; --solid: #fff;
   --line: rgb(0 0 0 / .08); --line2: rgb(0 0 0 / .14);
@@ -68,26 +69,25 @@
 @supports (transition-timing-function: linear(0, 1)) {
   :root { --ease: linear(0, .092, .269, .448, .601, .72, .807, .87, .914, .944, .964, .977, .986, .992, .996, .998, 1); }
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --page: #0b0b14;
-    --glow: radial-gradient(1100px 700px at 8% -5%, rgb(112 72 255 / .62), transparent 62%), radial-gradient(900px 760px at 100% 25%, rgb(10 132 255 / .5), transparent 62%),
-      radial-gradient(900px 700px at 40% 115%, rgb(255 64 129 / .4), transparent 62%);
-    --card: rgb(26 26 42 / .74); --solid: #1a1a2a;
-    --line: rgb(255 255 255 / .12); --line2: rgb(255 255 255 / .2);
-    --fg: #fff; --fg2: rgb(235 235 245 / .78); --fg3: rgb(235 235 245 / .66); --hint: var(--fg2);
-    --pri: #0974df; --on-pri: #fff;
-    --ok: #30d158; --warn: #ffb340; --bad: #ffa199;
-    --ring: #fff; --ring-ink: #fff; --track: rgb(255 255 255 / .2);
-    --fill: rgb(255 255 255 / .14); --fill2: rgb(255 255 255 / .22);
-    --sel: rgb(255 255 255 / .16); --hover: rgb(255 255 255 / .08);
-    --seg: rgb(0 0 0 / .28); --segsel: rgb(255 255 255 / .22);
-    --side: rgb(28 28 44 / .5); --glass: rgb(44 44 64 / .5); --focus: rgb(10 132 255 / .45);
-    --me: #0974df; --on-me: #fff; --ai: rgb(255 255 255 / .14); --on: #30d158; --off: rgb(255 255 255 / .16);
-    --shadow: inset 0 0 0 .5px rgb(255 255 255 / .14), 0 12px 32px -18px rgb(0 0 0 / .6);
-    --float: inset 0 1px 0 rgb(255 255 255 / .28), inset 0 0 0 .5px rgb(255 255 255 / .2), 0 16px 48px -10px rgb(0 0 0 / .6);
-    --sheet: linear-gradient(180deg, rgb(112 72 255 / .6), rgb(10 132 255 / .34) 55%, rgb(11 11 20 / 0)), #0b0b14;
-  }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0b0b14;
+  --glow: radial-gradient(1100px 700px at 8% -5%, rgb(112 72 255 / .62), transparent 62%), radial-gradient(900px 760px at 100% 25%, rgb(10 132 255 / .5), transparent 62%),
+    radial-gradient(900px 700px at 40% 115%, rgb(255 64 129 / .4), transparent 62%);
+  --card: rgb(26 26 42 / .74); --solid: #1a1a2a;
+  --line: rgb(255 255 255 / .12); --line2: rgb(255 255 255 / .2);
+  --fg: #fff; --fg2: rgb(235 235 245 / .78); --fg3: rgb(235 235 245 / .66); --hint: var(--fg2);
+  --pri: #0974df; --on-pri: #fff;
+  --ok: #30d158; --warn: #ffb340; --bad: #ffa199;
+  --ring: #fff; --ring-ink: #fff; --track: rgb(255 255 255 / .2);
+  --fill: rgb(255 255 255 / .14); --fill2: rgb(255 255 255 / .22);
+  --sel: rgb(255 255 255 / .16); --hover: rgb(255 255 255 / .08);
+  --seg: rgb(0 0 0 / .28); --segsel: rgb(255 255 255 / .22);
+  --side: rgb(28 28 44 / .5); --glass: rgb(44 44 64 / .5); --focus: rgb(10 132 255 / .45);
+  --me: #0974df; --on-me: #fff; --ai: rgb(255 255 255 / .14); --on: #30d158; --off: rgb(255 255 255 / .16);
+  --shadow: inset 0 0 0 .5px rgb(255 255 255 / .14), 0 12px 32px -18px rgb(0 0 0 / .6);
+  --float: inset 0 1px 0 rgb(255 255 255 / .28), inset 0 0 0 .5px rgb(255 255 255 / .2), 0 16px 48px -10px rgb(0 0 0 / .6);
+  --sheet: linear-gradient(180deg, rgb(112 72 255 / .6), rgb(10 132 255 / .34) 55%, rgb(11 11 20 / 0)), #0b0b14;
 }
 
 *, ::before, ::after { box-sizing: border-box; }
@@ -198,6 +198,11 @@ input::placeholder, textarea::placeholder { color: var(--hint); opacity: 1; }
 @keyframes back { from { opacity: 0; transform: translateX(-28px); } }
 /* A heading and one line under it: the same height on every page, so nothing below it jumps. */
 .ph { margin-bottom: 20px; }
+#page-home .ph { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.ph .themebtn { background: var(--fill); flex: none; }
+.ph .themebtn .ic { width: 21px; height: 21px; }
+/* On a computer the theme's button is in the menu. */
+@media (min-width: 861px) { .ph .themebtn { display: none; } }
 .sub { display: flex; align-items: center; gap: 8px; height: 20px; margin: 4px 0 0; font-size: 15px; line-height: 20px; color: var(--fg2); min-width: 0; }
 .sub, .sub .line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex: none; }
@@ -689,13 +694,13 @@ textarea { width: 100%; min-height: 110px; resize: vertical; border-radius: 14px
   .logbox > div { padding: 1px 10px; }
 }
 /* On a dark phone the tabs are a capsule of glass over the page. */
-@media (max-width: 860px) and (prefers-color-scheme: dark) {
-  :root { --tabs: calc(76px + env(safe-area-inset-bottom));
+@media (max-width: 860px) {
+  :root[data-theme="dark"] { --tabs: calc(76px + env(safe-area-inset-bottom));
     --glow: radial-gradient(520px 440px at 0% 0%, rgb(112 72 255 / .75), transparent 70%), radial-gradient(480px 480px at 100% 42%, rgb(10 132 255 / .6), transparent 70%),
       radial-gradient(520px 440px at 15% 100%, rgb(255 64 129 / .5), transparent 70%); }
-  .tabs { left: 12px; right: 12px; bottom: calc(env(safe-area-inset-bottom) + 10px); height: 66px; padding: 0; border: 0; border-radius: 33px; box-shadow: var(--float); }
-  .tabs a { border-radius: 28px; margin: 5px 3px; }
-  .tabs a.on { background: var(--sel); }
+  :root[data-theme="dark"] .tabs { left: 12px; right: 12px; bottom: calc(env(safe-area-inset-bottom) + 10px); height: 66px; padding: 0; border: 0; border-radius: 33px; box-shadow: var(--float); }
+  :root[data-theme="dark"] .tabs a { border-radius: 28px; margin: 5px 3px; }
+  :root[data-theme="dark"] .tabs a.on { background: var(--sel); }
 }
 /* A finger needs 44 px: what looks smaller answers around itself too. */
 @media (pointer: coarse) {
@@ -707,11 +712,11 @@ textarea { width: 100%; min-height: 110px; resize: vertical; border-radius: 14px
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  :root { --card: var(--solid); --side: var(--solid); --glass: var(--solid); }
+  :root, :root[data-theme="dark"] { --card: var(--solid); --side: var(--solid); --glass: var(--solid); }
   .side, .mini, .tabs, .savebar { -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
 @media (prefers-contrast: more) {
-  :root { --card: var(--solid); --side: var(--solid); --glass: var(--solid); --fg2: var(--fg); --fg3: var(--fg); --hint: var(--fg); --line: var(--line2); }
+  :root, :root[data-theme="dark"] { --card: var(--solid); --side: var(--solid); --glass: var(--solid); --fg2: var(--fg); --fg3: var(--fg); --hint: var(--fg); --line: var(--line2); }
   .card, .tile, .qb, .mini, .tabs, .savebar { outline: 1px solid var(--fg); outline-offset: -1px; }
 }
 /* Less motion: nothing slides or springs, pages and the player fade in. */

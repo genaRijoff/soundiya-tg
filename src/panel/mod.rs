@@ -31,6 +31,7 @@ use tokio::{
 const PAGE: &str = include_str!("page/index.html");
 const STYLE: &str = include_str!("page/app.css");
 const SCRIPT: &str = include_str!("page/app.js");
+const THEME: &str = include_str!("page/theme.js");
 const MANIFEST: &str = include_str!("page/manifest.webmanifest");
 /// Inter (SIL Open Font License 1.1, `page/fonts/OFL.txt`), for the devices without Apple's font.
 const FONT_CYRILLIC: &[u8] = include_bytes!("page/fonts/inter-cyrillic.woff2");
@@ -294,6 +295,12 @@ async fn route(bot: &Arc<Bot>, request: &http::Request, body: &[u8], peer: IpAdd
             "200 OK",
             "text/javascript; charset=utf-8",
             SCRIPT.as_bytes(),
+            "",
+        ),
+        ("GET", "/theme.js") => http::response(
+            "200 OK",
+            "text/javascript; charset=utf-8",
+            THEME.as_bytes(),
             "",
         ),
         ("GET", "/manifest.webmanifest") => http::response(

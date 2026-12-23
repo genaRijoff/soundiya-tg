@@ -201,6 +201,8 @@ try:
     s, h, body = req("GET", "/")
     check(s == 200 and "soundiya" in body and "default-src 'none'" in h.get("content-security-policy", ""), "the page, with a strict CSP")
     check(req("GET", "/app.js")[0] == 200 and req("GET", "/app.css")[0] == 200, "script and styles")
+    s, theme_h, theme = req("GET", "/theme.js")
+    check(s == 200 and "javascript" in theme_h.get("content-type", "") and body.index("/theme.js") < body.index("/app.css"), "the theme is set before the page is drawn")
     csp = h.get("content-security-policy", "")
     check("font-src 'self'" in csp and "https://i.ytimg.com" in csp and "https://*.sndcdn.com" in csp, "the CSP lets in the own font and covers from SoundCloud and YouTube only")
     fs, fh, _ = req("GET", "/inter-cyrillic.woff2")
