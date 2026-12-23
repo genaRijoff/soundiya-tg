@@ -591,6 +591,7 @@ textarea { width: 100%; min-height: 110px; resize: vertical; border-radius: 14px
 .mini-t small { color: var(--fg2); font-size: 13px; line-height: 18px; letter-spacing: 0; }
 .mini-bar { grid-column: 1 / -1; height: 3px; margin: 0 4px; border-radius: 2px; background: var(--track); overflow: hidden; }
 .mini-bar i { display: block; height: 100%; width: 0; background: var(--ring); }
+.mini-ring { display: none; }
 
 @media (max-width: 1100px) {
   .home, .jhome { grid-template-columns: minmax(0, 1fr) 320px; }
@@ -663,8 +664,25 @@ textarea { width: 100%; min-height: 110px; resize: vertical; border-radius: 14px
   .tabs a .ic { width: 22px; height: 22px; }
   .tabs a.on { color: var(--fg); }
   .tabs a.on .ic { color: var(--ring-ink); }
-  .mini { position: fixed; left: 10px; right: 10px; bottom: calc(var(--tabs) + 8px); margin: 0; width: auto; }
-  .mini-open { touch-action: none; }
+  /* Every part has its own place, so the whole can fold into a circle (.small, set by app.js while
+     the page scrolls down) and open again from wherever it is. The circle stands inside the cards. */
+  .mini { --in: max(22px, env(safe-area-inset-right)); position: fixed; left: 10px; right: 10px; bottom: calc(var(--tabs) + 8px); display: block; height: 71px; margin: 0; padding: 0; width: auto; overflow: hidden;
+    transition: left .4s var(--ease), right .4s var(--ease), height .4s var(--ease), border-radius .4s var(--ease); }
+  .mini > * { position: absolute; }
+  .mini-open { left: 10px; right: 110px; top: 8px; touch-action: none; transition: left .4s var(--ease), top .4s var(--ease), padding .4s var(--ease); }
+  .mini-cover { transition: border-radius .4s var(--ease); }
+  .mini > .play { right: 60px; top: 8px; }
+  .mini > .icon { right: 10px; top: 8px; }
+  .mini > .play, .mini > .icon, .mini-t, .mini-bar { transition: opacity .2s, visibility .2s, background-color .2s, transform .45s var(--ease); }
+  .mini-bar { left: 14px; right: 14px; top: 58px; margin: 0; }
+  .mini-ring { display: block; left: 2px; top: 2px; width: 52px; height: 52px; transform: rotate(-90deg); overflow: visible; pointer-events: none; opacity: 0; transition: opacity .2s; }
+  .mini-ring circle { stroke-width: 5; }
+  .mini.small { left: calc(100% - var(--in) - 56px); right: var(--in); height: 56px; border-radius: 28px; }
+  /* Wide only once folded: until then the text must not slide under the buttons. */
+  .mini.small .mini-open { left: 0; right: 0; top: 0; padding: 6px; transition: left .4s var(--ease), top .4s var(--ease), padding .4s var(--ease), right 0s .4s; }
+  .mini.small .mini-cover { border-radius: 22px; }
+  .mini.small > .play, .mini.small > .icon, .mini.small .mini-t, .mini.small .mini-bar { opacity: 0; visibility: hidden; }
+  .mini.small .mini-ring { opacity: 1; }
   .two, .cgrid, .ucards, .conns { grid-template-columns: minmax(0, 1fr); }
   .ktabs, .wide { display: none; }
   .narrow { display: inline; }

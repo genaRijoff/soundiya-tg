@@ -204,6 +204,7 @@ function go(name) {
   });
   if (section === 'station') placeTabs();
   closeSheet();
+  foldMini(false); foldAt = null;
   renderMini();
   refreshStation();
   if (view === 'home') { loadSettings(); loadChat(); }
@@ -352,7 +353,7 @@ function drawPosition() {
   $('pos').textContent = mmss(pos);
   const pct = clock.dur ? Math.min(100, pos / clock.dur * 100) : 0;
   if (!seekDrag) { $('progress').style.width = pct + '%'; $('seekdot').style.left = pct + '%'; ring('npring', pct); }
-  $('miniprogress').style.width = pct + '%';
+  $('miniprogress').style.width = pct + '%'; ring('miniring', pct);
   ring('hpring', pct);
   $('hppos').textContent = mmss(pos);
 }
@@ -432,6 +433,19 @@ function renderMini() {
   $('miniartist').textContent = t.artist + ' · ' + (SOURCES[t.source] || SOURCES.soundcloud) + (player.state === 'paused' ? ' · пауза' : '');
   setCover($('minicover'), okArt(t.art) ? t.art : '');
 }
+
+// On a phone it folds into a circle while the page scrolls down; a little way up, or the top of
+// the page, opens it again.
+let foldAt = null;        // the farthest the page went the way it is not going now
+function foldMini(on) { $('mini').classList.toggle('small', on); }
+window.addEventListener('scroll', () => {
+  // Pulled past its end, a page springs back: that is not scrolling up.
+  const y = Math.max(0, Math.min(scrollY, document.documentElement.scrollHeight - innerHeight));
+  if (foldAt === null || !PHONE.matches || $('mini').hidden) { foldAt = y; return; }
+  const small = $('mini').classList.contains('small');
+  foldAt = small ? Math.max(foldAt, y) : Math.min(foldAt, y);
+  if (small ? foldAt - y > 12 || y < 8 : y - foldAt > 24) { foldMini(!small); foldAt = y; }
+}, { passive: true });
 
 function renderQueue(s) {
   const sig = s.index + '|' + s.state + '|' + s.queue.map(q => q.id).join(',');
