@@ -1033,11 +1033,13 @@ async function loadYouTubeLists(force) {
   Object.keys(boxes).forEach(id => listLoading($(id)));
   $('ytplempty').hidden = false; $('ytplempty').textContent = 'Загружаю…'; $('ytplaylists').replaceChildren();
   const empty = { ytsubsbox: 'Новых видео в подписках нет', ytlikesbox: 'Лайков пока нет', ythistbox: 'История пуста' };
+  histEmpty = false; renderHistory();
   await Promise.all([
     ...Object.entries(boxes).map(async ([id, kind]) => {
       const r = await list({ kind });
       if (r.error) listFailed($(id), r.error);
       else { if (kind === 'ytliked') ytLikes = r; fillList($(id), r, playVideos, empty[id]); }
+      if (kind === 'ythistory') { histEmpty = !r.error && !r.length; renderHistory(); }
     }),
     (async () => {
       const r = await list({ kind: 'ytplaylists' });
@@ -1055,6 +1057,26 @@ function setState(el, text, ok) {
   el.className = 'state' + (ok === true ? ' ok' : ok === false ? ' bad' : '');
 }
 
+// ---- what plays goes to the YouTube account's watch history: the switch with the sign-in, and
+// a button in «Недавно» while the history is empty. An older soundiya does not know of it. ----
+let histEmpty = false;
+function renderHistory() {
+  const on = yt && yt.signed_in && typeof yt.history === 'boolean' ? yt.history : null;
+  $('ythist').hidden = $('ythistnote').hidden = on === null;
+  $('ythiston').setAttribute('aria-checked', String(!!on));
+  $('ythistgo').hidden = !(histEmpty && on === false);
+  if (histEmpty && on !== null) $('ythistbox').querySelector('.empty').textContent = on
+    ? 'Пока пусто. Видео появится здесь, когда поиграет полминуты.' : 'История пуста: колонка не говорит YouTube, что играло.';
+}
+async function setHistory(on, msg) {
+  const was = yt;
+  yt = Object.assign({}, yt, { history: on }); renderHistory(); show(msg, '');
+  const r = await api('/api/youtube', { do: 'history', on });
+  if (r.error) { yt = was; renderHistory(); show(msg, cap(r.error), true); } else renderYouTube(r);
+}
+$('ythiston').addEventListener('click', () => setHistory($('ythiston').getAttribute('aria-checked') !== 'true', $('ytloginmsg')));
+$('ythistgo').addEventListener('click', () => setHistory(true, $('ythistbox').querySelector('.msg')));
+
 // ---- the YouTube sign-in on the speaker's page ----
 async function refreshYouTube() {
   renderYouTube(await api('/api/youtube'));
@@ -1068,7 +1090,7 @@ function renderYouTube(r) {
   const was = yt && yt.signed_in;
   yt = r;
   if (was !== undefined && was !== r.signed_in) { ytLoaded = 0; ytLikes = []; if (source === 'yt') loadYouTubeLists(true); }
-  renderYtForYou();
+  renderYtForYou(); renderHistory();
   const who = r.name ? ' · ' + r.name : '';
   setState($('c-yt'), r.signed_in ? 'Вход выполнен' + who : r.code ? 'Жду код…' : 'Без входа', r.signed_in ? true : null);
   renderParts();

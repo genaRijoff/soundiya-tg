@@ -183,6 +183,10 @@ pub struct YouTubeStatus {
     /// Why the last sign-in did not happen.
     #[serde(default)]
     pub error: String,
+    /// Whether what plays goes to the account's watch history; `None`: this soundiya does not
+    /// know how (before v0.1.10-bot.12).
+    #[serde(default)]
+    pub history: Option<bool>,
 }
 
 /// YouTube: the account, the sign-in with a code, the liked videos.
@@ -859,6 +863,10 @@ mod tests {
             r#"{"signed_in":true,"name":"Олег <3","code":"","url":"","expires_in":0,"error":""}"#,
         )
         .unwrap();
+        assert_eq!(
+            signed.history, None,
+            "an older soundiya says nothing of the watch history"
+        );
         let (text, keyboard) = youtube_menu(Ok(&signed));
         assert!(text.contains("Аккаунт: <b>Олег &lt;3</b> — вход выполнен"));
         assert_eq!(datas_of(&keyboard), ["x:ytp", "x:ytx", "x:home"]);

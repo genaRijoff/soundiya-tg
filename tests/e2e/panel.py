@@ -68,6 +68,7 @@ def reply_for(cmd, arg):
     if cmd == "YTAUTH": return json.dumps(yt_state)
     if cmd == "YTLOGIN":
         yt_state.update(code="ABCD-EFGH", url="https://www.google.com/device", expires_in=1800); return json.dumps(yt_state)
+    if cmd == "YTWATCH": yt_state.update(history=arg == "on"); return "ytwatch " + arg
     if cmd == "YTLOGOUT": yt_state.update(signed_in=False, code="", name=""); return "ytlogout"
     return "sent"
 def YT(video, title):
@@ -283,6 +284,12 @@ try:
     req("POST", "/api/cmd", {"do": "ytplay", "videos": many}, A)
     s, _, body = req("GET", "/api/youtube", None, A)
     check(s == 200 and json.loads(body).get("signed_in") is True and "problem" in json.loads(body), "the YouTube sign-in is shown")
+    check(json.loads(body).get("history", 0) is None, "an older soundiya: nothing of the watch history")
+    s, _, body = req("POST", "/api/youtube", {"do": "history", "on": True}, A)
+    check(s == 200 and json.loads(body).get("history") is True, "the watch history turns on")
+    s, _, body = req("POST", "/api/youtube", {"do": "history", "on": False}, A)
+    check(s == 200 and json.loads(body).get("history") is False, "and off")
+    check(req("POST", "/api/youtube", {"do": "history", "on": "on\nNEXT"}, A)[0] == 400, "on or off, nothing else")
     s, _, body = req("POST", "/api/youtube", {"do": "login"}, A)
     check(s == 200 and json.loads(body).get("code") == "ABCD-EFGH", "«Войти» gives the code to enter")
     s, _, body = req("POST", "/api/youtube", {"do": "logout"}, A)
@@ -362,7 +369,7 @@ try:
     print("   soundiya got:", got)
     check("FIND bonobo NEXT" in got, "a search stays one line")
     for want in ["PLAYIDS 1005,1006,1007", "SEEK 29", "PAUSE", "VOLUME 40", "OPENPL 501", "SLEEP 30", "JUMP 3",
-                 "YTFIND кино", "YTLIKED", "YTPLAYIDS a0000000001,a0000000002", "YTLOGIN", "YTLOGOUT",
+                 "YTFIND кино", "YTLIKED", "YTPLAYIDS a0000000001,a0000000002", "YTWATCH on", "YTWATCH off", "YTLOGIN", "YTLOGOUT",
                  "YTSUBS", "YTRECS", "YTHISTORY", "YTMIX a0000000001", "YTPLAYLISTS", "YTOPENPL PLcar0"]:
         check(want in got, "→ " + want)
     check(not any("NEXT" in l and l.startswith("YT") for l in got), "nothing smuggled into a YouTube command")

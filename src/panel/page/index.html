@@ -210,7 +210,7 @@
                 </section>
                 <section class="card listbox" id="ythistbox">
                   <div class="card-h"><h2>Недавно</h2><div class="shelfnav"><button class="playall" type="button" title="Включить все" aria-label="Включить все"><svg class="ic"><use href="#i-play"/></svg></button></div></div>
-                  <div class="msg"></div><ul class="list"></ul><div class="empty">Загружаю…</div><button class="more" type="button" hidden>Показать все</button>
+                  <div class="msg"></div><ul class="list"></ul><div class="empty">Загружаю…</div><button class="btn sm" type="button" id="ythistgo" hidden>Записывать</button><button class="more" type="button" hidden>Показать все</button>
                 </section>
               </div>
               <section class="card shelfbox" id="ytplbox">
@@ -386,6 +386,8 @@
           </div>
           <div class="conn-f"><span class="state" id="c-yt">–</span><button class="btn sm" type="button" id="ytlogin">Войти</button></div>
           <div class="msg" id="ytloginmsg"></div>
+          <div class="conn-sw" id="ythist" hidden><span id="ythistl">Записывать в историю</span><button class="switch" type="button" role="switch" id="ythiston" aria-checked="false" aria-labelledby="ythistl" aria-describedby="ythistnote"><i></i></button></div>
+          <p class="foot" id="ythistnote" hidden>YouTube узнает, что играло, и подберёт рекомендации. Детские видео не записываются.</p>
         </section>
         <section class="card conn">
           <div class="conn-h"><span class="badge"><svg class="ic"><use href="#i-spark"/></svg></span><div class="conn-t"><b>Gemini</b><p>Ответы и разговор голосом</p></div></div>

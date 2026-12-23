@@ -764,21 +764,29 @@ fn zone_json(zone: Option<&str>, now: u64) -> serde_json::Value {
 enum YouTubeAction {
     Login,
     Logout,
+    /// Whether what plays goes to the account's watch history.
+    History {
+        on: bool,
+    },
 }
 
 /// The sign-in to YouTube (a code to enter at google.com/device) and the sign-out; the liked
 /// videos listed before are someone else's after either.
 async fn youtube_action(bot: &Bot, action: YouTubeAction) -> Vec<u8> {
-    let command = match action {
-        YouTubeAction::Login => "YTLOGIN",
-        YouTubeAction::Logout => "YTLOGOUT",
+    let (command, argument) = match action {
+        YouTubeAction::Login => ("YTLOGIN", ""),
+        YouTubeAction::Logout => ("YTLOGOUT", ""),
+        YouTubeAction::History { on: true } => ("YTWATCH", "on"),
+        YouTubeAction::History { on: false } => ("YTWATCH", "off"),
     };
-    bot.panel()
-        .cache
-        .lock()
-        .unwrap()
-        .retain(|key, _| !key.starts_with("YT"));
-    if let Err(e) = bot.soundiya(command, "").await {
+    if command != "YTWATCH" {
+        bot.panel()
+            .cache
+            .lock()
+            .unwrap()
+            .retain(|key, _| !key.starts_with("YT"));
+    }
+    if let Err(e) = bot.soundiya(command, argument).await {
         return error("200 OK", &youtube_problem(&e));
     }
     youtube_state(bot).await
@@ -797,6 +805,7 @@ async fn youtube_state(bot: &Bot) -> Vec<u8> {
                 "url": s.url,
                 "expires_in": s.expires_in,
                 "problem": s.error,
+                "history": s.history,
             })
             .to_string(),
         ),
