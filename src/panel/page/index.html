@@ -8,10 +8,11 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="soundiya">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23111116'/%3E%3Cpath d='M26 44V20l18-4v24' fill='none' stroke='%23f47a2e' stroke-width='5' stroke-linejoin='round'/%3E%3Ccircle cx='21' cy='44' r='6' fill='%23f47a2e'/%3E%3Ccircle cx='39' cy='40' r='6' fill='%23f47a2e'/%3E%3C/svg%3E">
-<meta name="theme-color" content="#111116">
-<link rel="preload" href="/manrope-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%230b0b14'/%3E%3Ccircle cx='32' cy='32' r='16.5' fill='none' stroke='%238f70ff' stroke-width='7'/%3E%3C/svg%3E">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b0b14" media="(prefers-color-scheme: dark)">
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
@@ -40,6 +41,7 @@
     <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></symbol>
     <symbol id="i-tg" viewBox="0 0 24 24"><path d="M21 4 3 11l6 2 2 6 3-4 5 4z"/><path d="M9 13l12-9"/></symbol>
     <symbol id="i-volume" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
     <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
     <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
     <symbol id="i-ask" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.7A8 8 0 1 1 21 12z"/></symbol>
@@ -74,9 +76,7 @@
     <nav class="nav" aria-label="Разделы">
       <a href="#home" data-view="home"><svg class="ic"><use href="#i-home"/></svg>Главная</a>
       <a href="#player" data-view="player"><svg class="ic"><use href="#i-music"/></svg>Плеер<svg class="eqs" id="naveq" hidden><use href="#i-eq"/></svg></a>
-      <div class="side-h">Ассистент</div>
       <a href="#assistant" data-view="assistant"><svg class="ic"><use href="#i-spark"/></svg>Gemini</a>
-      <div class="side-h">Колонка</div>
       <a href="#station" data-view="station"><svg class="ic"><use href="#i-speaker"/></svg>Колонка</a>
     </nav>
     <div class="spacer"></div>
@@ -85,45 +85,45 @@
 
   <main class="view">
     <section class="page" id="page-home">
-      <header class="ph"><div class="ph-t"><h1>Главная</h1><p class="sub"><i class="dot" id="homedot" aria-hidden="true"></i><span id="homesub">Яндекс Станция Мини</span></p></div></header>
+      <header class="ph"><div class="ph-t"><h1>Главная</h1><p class="sub"><i class="dot" aria-hidden="true"></i><span class="line"></span></p></div></header>
       <div class="tiles jt" id="tiles">
-        <div class="tile" id="t-temp" hidden><span class="k">Температура</span><span class="n">–</span><span class="bar"><i></i></span><span class="c"></span><svg class="spark" viewBox="0 0 200 34" preserveAspectRatio="none" aria-hidden="true"><polygon/><polyline/></svg></div>
-        <div class="tile" id="t-mem"><span class="k">Память</span><span class="n">–</span><span class="bar"><i></i></span><span class="c"></span><svg class="spark" viewBox="0 0 200 34" preserveAspectRatio="none" aria-hidden="true"><polygon/><polyline/></svg></div>
-        <div class="tile" id="t-cpu"><span class="k">Процессор</span><span class="n">–</span><span class="bar"><i></i></span><span class="c"></span><svg class="spark" viewBox="0 0 200 34" preserveAspectRatio="none" aria-hidden="true"><polygon/><polyline/></svg></div>
-        <div class="tile" id="t-wifi"><span class="k">Wi‑Fi</span><span class="n">–</span><span class="bar"><i></i></span><span class="c"></span><svg class="spark" viewBox="0 0 200 34" preserveAspectRatio="none" aria-hidden="true"><polygon/><polyline/></svg></div>
-        <div class="tile" id="t-data"><span class="k">Свободно на /data</span><span class="n">–</span><span class="bar"><i></i></span><span class="c"></span></div>
+        <div class="tile" id="t-temp" hidden><span class="k">Температура</span><span class="n">–</span><span class="c"></span><svg class="spark" viewBox="0 0 200 34" preserveAspectRatio="none" aria-hidden="true"><polygon/><polyline/></svg></div>
+        <div class="tile" id="t-mem"><span class="k">Память</span><span class="n">–</span><span class="c"></span><svg class="spark" viewBox="0 0 200 34" preserveAspectRatio="none" aria-hidden="true"><polygon/><polyline/></svg></div>
+        <div class="tile" id="t-cpu"><span class="k">Процессор</span><span class="n">–</span><span class="c"></span><svg class="spark" viewBox="0 0 200 34" preserveAspectRatio="none" aria-hidden="true"><polygon/><polyline/></svg></div>
+        <div class="tile" id="t-wifi"><span class="k">Wi‑Fi</span><span class="n">–</span><span class="c"></span><svg class="spark" viewBox="0 0 200 34" preserveAspectRatio="none" aria-hidden="true"><polygon/><polyline/></svg></div>
+        <div class="tile" id="t-data"><span class="k">Свободно на /data</span><span class="n">–</span><span class="c"></span></div>
       </div>
       <div class="jhome">
         <section class="card chat" aria-label="Спросить Gemini">
-          <div class="chat-h"><span class="orb" aria-hidden="true"></span><span class="chat-t"><b>Спросить Gemini</b><small id="chatsub">ответит голосом колонки</small></span></div>
+          <div class="chat-h"><span class="orb" aria-hidden="true"></span><span class="chat-t"><b>Спросить Gemini</b><small id="chatsub">Ответит вслух</small></span></div>
           <div class="msgs" id="msgs" aria-live="polite"><div class="empty" id="chatempty">Спроси что-нибудь — ответ прозвучит из колонки или придёт сюда.</div></div>
           <form class="composer" id="chatform" autocomplete="off">
             <input type="text" id="chatq" maxlength="300" placeholder="Сообщение" aria-label="Вопрос" enterkeyhint="send">
-            <label class="say" title="Ответ голосом колонки"><button class="switch sm" type="button" role="switch" id="chatspeak" aria-checked="true" aria-label="Ответ на колонке"><i></i></button><span>на колонке</span></label>
+            <label class="say" title="Ответ голосом колонки"><button class="switch sm" type="button" role="switch" id="chatspeak" aria-checked="true" aria-label="Ответ на колонке"><i></i></button><span>Вслух</span></label>
             <button class="play sm" type="submit" id="chatsend" aria-label="Спросить"><svg class="ic"><use href="#i-send"/></svg></button>
           </form>
         </section>
         <div class="jrail">
           <section class="card hp" id="hplayer" data-state="idle" aria-label="Сейчас играет">
-            <div class="hp-top">
+            <div class="disc">
               <a class="hp-cover" href="#player" aria-label="Открыть плеер"><img id="hpcover" alt="" hidden><svg class="ic glyph"><use href="#i-note"/></svg></a>
-              <div class="hp-t"><span class="hp-src"><svg class="eqs"><use href="#i-eq"/></svg><span id="hpsrc"></span></span><b id="hptitle">Ничего не играет</b><small id="hpartist">Включи что-нибудь или скажи Алисе</small></div>
+              <svg class="ring" viewBox="0 0 100 100" aria-hidden="true"><circle class="rt" cx="50" cy="50" r="49"/><circle class="rp" id="hpring" cx="50" cy="50" r="49" pathLength="100"/></svg>
             </div>
-            <div class="hp-prog"><span id="hppos">0:00</span><span class="bar"><i id="hpbar"></i></span><span id="hpdur">0:00</span></div>
+            <div class="hp-t">
+              <span class="hp-src"><svg class="eqs"><use href="#i-eq"/></svg><span id="hpsrc"></span><span class="hp-time"><span id="hppos">0:00</span> / <span id="hpdur">0:00</span></span></span>
+              <b id="hptitle">Ничего не играет</b><small id="hpartist">Включи что-нибудь или скажи Алисе</small>
+              <button class="likebtn" id="hplike" type="button" aria-pressed="false" aria-label="Нравится" title="Нравится" hidden><svg class="ic"><use href="#i-heart"/></svg></button>
+            </div>
             <div class="controls">
               <button class="icon" data-cmd="prev" type="button" title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-prev"/></svg></button>
               <button class="play" id="hptoggle" data-cmd="toggle" type="button" title="Пауза / продолжить" aria-label="Пауза или продолжить"><svg class="ic"><use href="#i-play"/></svg></button>
               <button class="icon" data-cmd="next" type="button" title="Следующий" aria-label="Следующий"><svg class="ic"><use href="#i-next"/></svg></button>
-              <button class="icon likeb" id="hplike" type="button" aria-pressed="false" aria-label="Нравится" title="Нравится" hidden><svg class="ic"><use href="#i-heart"/></svg></button>
             </div>
-          </section>
-          <section class="card hvol" aria-label="Громкость колонки">
-            <div class="card-h"><h2>Громкость колонки</h2><small>Алиса и музыка</small></div>
-            <div class="hvol-row">
-              <div class="hvol-n"><b id="hvolval">–</b><small>из 10</small></div>
+            <div class="hvol">
               <button class="icon sm" id="hvoldown" type="button" aria-label="Тише"><svg class="ic"><use href="#i-minus"/></svg></button>
-              <input type="range" id="hvolrange" min="0" max="10" step="1" value="5" aria-label="Громкость, 0–10">
+              <input type="range" id="hvolrange" min="0" max="10" step="1" value="5" aria-label="Громкость колонки, 0–10">
               <button class="icon sm" id="hvolup" type="button" aria-label="Громче"><svg class="ic"><use href="#i-plus"/></svg></button>
+              <p>Громкость колонки <b id="hvolval">–</b> из 10</p>
             </div>
           </section>
           <section class="card"><div class="card-h"><h2>Состояние</h2></div><dl class="about st" id="hstate"></dl></section>
@@ -225,7 +225,7 @@
         <section class="card np" id="player" data-state="idle" aria-label="Плеер">
           <div class="np-sheet"><button class="linkb" type="button" id="sheetclose"><svg class="ic"><use href="#i-down"/></svg>Свернуть</button><span class="muted" id="sheetq"></span></div>
           <div class="np-top">
-            <div class="np-cover"><img id="cover" alt="" hidden><svg class="ic glyph" id="coverglyph"><use href="#i-note"/></svg></div>
+            <div class="disc"><div class="np-cover"><img id="cover" alt="" hidden><svg class="ic glyph"><use href="#i-note"/></svg></div><svg class="ring" viewBox="0 0 100 100" aria-hidden="true"><circle class="rt" cx="50" cy="50" r="49"/><circle class="rp" id="npring" cx="50" cy="50" r="49" pathLength="100"/></svg></div>
             <div class="np-info">
               <div class="np-now"><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span><span id="source">soundcloud</span><span class="np-st" id="state"></span></div>
               <div class="np-title" id="title">Ничего не играет</div>
@@ -245,7 +245,7 @@
           <div class="sleeprow" id="sleeppop" hidden>
             <span class="muted" id="sleeptext">Таймер сна</span>
             <div class="seg" id="sleepseg" role="group" aria-label="Таймер сна">
-              <button type="button" data-min="0">выкл</button><button type="button" data-min="15">15</button><button type="button" data-min="30">30</button><button type="button" data-min="60">60</button><button type="button" data-min="90">90</button>
+              <button type="button" data-min="0">Выкл</button><button type="button" data-min="15">15</button><button type="button" data-min="30">30</button><button type="button" data-min="60">60</button><button type="button" data-min="90">90</button>
             </div>
           </div>
           <div class="vol">
@@ -271,36 +271,36 @@
     </section>
 
     <section class="page" id="page-assistant">
-      <header class="ph"><div class="ph-t"><h1>Gemini</h1><p class="sub" id="gsub">Разговор и «Алиса, узнай»</p></div></header>
+      <header class="ph"><div class="ph-t"><h1>Gemini</h1><p class="sub" id="gsub"></p></div></header>
       <div class="msg" id="gload"></div>
       <form id="gform" autocomplete="off" hidden>
         <section class="card" id="talkcard">
           <div class="card-h"><h2 id="talktitle">Разговор с Витей</h2><button class="switch" type="button" role="switch" id="talkon" aria-checked="false" aria-label="Разговор включён"><i></i></button></div>
-          <p class="note top" id="talkhint">«Алиса, позови Витю» — и дальше можно говорить без «Алиса».</p>
+          <p class="note top" id="talkhint"></p>
           <div class="sec">
-            <div class="sec-h"><b>Основное</b><p>Как зовут и каким голосом говорит</p></div>
+            <div class="sec-h"><b>Основное</b></div>
             <div class="sec-b">
               <div class="row2">
                 <label class="f"><span>Имя</span><input type="text" id="tname" maxlength="20" autocomplete="off"></label>
                 <div class="f"><span>Он или она</span><div class="seg" id="tshe"><button type="button" data-she="0">Он</button><button type="button" data-she="1">Она</button></div></div>
               </div>
               <label class="f"><span>Голос</span><select id="tvoice"></select></label>
-              <div class="rowb"><button class="btn sm" type="button" id="ttest"><svg class="ic"><use href="#i-volume"/></svg>Проверить голос на колонке</button><span class="msg" id="ttestmsg"></span></div>
+              <div class="rowb"><button class="btn sm" type="button" id="ttest"><svg class="ic"><use href="#i-volume"/></svg>Проверить голос</button><span class="msg" id="ttestmsg"></span></div>
             </div>
           </div>
           <div class="sec">
-            <div class="sec-h"><b>Характер</b><p>Детский режим и запреты действуют при любом</p></div>
+            <div class="sec-h"><b>Характер</b><p>Запреты действуют при любом</p></div>
             <div class="sec-b"><div class="rcs" id="tchar" role="radiogroup" aria-label="Характер"></div></div>
           </div>
           <div class="sec">
-            <div class="sec-h"><b>Ребёнок и время</b><p>Возраст для детского режима и длина разговора</p></div>
+            <div class="sec-h"><b>Ребёнок и время</b></div>
             <div class="sec-b">
               <div class="f"><span>Сколько лет ребёнку</span><div class="seg wrap" id="tage"></div></div>
               <div class="f"><span>Разговор длится до</span><div class="seg wrap" id="tmin"></div></div>
             </div>
           </div>
           <div class="sec">
-            <div class="sec-h"><b>Свои правила</b><p>Добавляются последними и не отменяют запреты</p></div>
+            <div class="sec-h"><b>Свои правила</b><p>Запреты они не отменяют</p></div>
             <div class="sec-b">
               <textarea id="trules" rows="5" placeholder="Ребёнка зовут Олег, он любит поезда и космос. Хвали за интересные вопросы."></textarea>
               <div class="rowb"><button class="linkb" type="button" id="tprompt" aria-expanded="false">Что знает Витя</button><span class="count" id="tcount"></span></div>
@@ -311,12 +311,12 @@
 
         <section class="card" id="askcard">
           <div class="card-h"><h2>«Алиса, узнай»</h2><button class="switch" type="button" role="switch" id="askon" aria-checked="false" aria-label="«Алиса, узнай» включено"><i></i></button></div>
-          <p class="note top">«Алиса, узнай, …» — отвечает Gemini. Погоду, курсы и новости по-прежнему отвечает Алиса.</p>
+          <p class="note top">Скажи «Алиса, узнай…», ответит Gemini.</p>
           <div class="sec">
-            <div class="sec-h"><b>Ответы</b><p>Каким голосом и куда ещё</p></div>
+            <div class="sec-h"><b>Ответы</b></div>
             <div class="sec-b">
               <label class="f"><span>Голос ответа</span><select id="avoice"></select></label>
-              <label class="check"><button class="switch sm" type="button" role="switch" id="acopy" aria-checked="false"><i></i></button>Вопросы и ответы — копией владельцу в Telegram</label>
+              <label class="check"><button class="switch sm" type="button" role="switch" id="acopy" aria-checked="false"><i></i></button>Копия ответов в Telegram</label>
               <div class="rowb"><button class="btn sm" type="button" id="atest"><svg class="ic"><use href="#i-volume"/></svg>Проверить голос</button><span class="msg" id="atestmsg"></span></div>
             </div>
           </div>
@@ -336,13 +336,13 @@
           <input type="password" id="keyin" placeholder="AIza…" aria-label="Новый ключ Gemini" autocomplete="off" spellcheck="false" maxlength="200">
           <button class="btn acc" type="submit" id="keyadd">Добавить</button>
         </form>
-        <p class="hint">Ключ бесплатно выдаёт Google AI Studio (aistudio.google.com → Get API key). Лимиты считаются на проект Google: ключи разных проектов складываются, одного — нет. Ключ уходит на колонку по Wi‑Fi без шифрования; минуя сеть — по SSH: <code>soundiya-tg gemini add</code>. Обратно панель показывает только конец ключа.</p>
+        <p class="foot">Бесплатный ключ: aistudio.google.com, кнопка «Get API key». По Wi‑Fi он идёт без шифрования; безопаснее по SSH: <code>soundiya-tg gemini add</code></p>
         <div class="msg" id="keymsg"></div>
       </section>
     </section>
 
     <section class="page" id="page-station">
-      <header class="ph"><div class="ph-t"><h1>Колонка</h1><p class="sub"><i class="dot" id="statusdot" aria-hidden="true"></i><span id="status">Яндекс Станция Мини</span></p></div></header>
+      <header class="ph"><div class="ph-t"><h1>Колонка</h1><p class="sub"><i class="dot" aria-hidden="true"></i><span class="line"></span></p></div></header>
       <nav class="ktabs" id="ktabs" aria-label="Разделы колонки">
         <a href="#station" data-part="station"><svg class="ic"><use href="#i-speaker"/></svg>Общее</a>
         <a href="#connections" data-part="connections"><svg class="ic"><use href="#i-plug"/></svg>Подключения</a>
@@ -350,27 +350,28 @@
         <a href="#logs" data-part="logs"><svg class="ic"><use href="#i-log"/></svg>Логи</a>
         <a href="#updates" data-part="updates"><svg class="ic"><use href="#i-upd"/></svg>Обновления</a>
       </nav>
+      <div class="two">
+        <section class="card"><div class="card-h"><h2>Устройство</h2></div><dl class="about" id="device"></dl></section>
+        <section class="card"><div class="card-h"><h2>Сейчас</h2></div><dl class="about" id="about"></dl></section>
+      </div>
       <section class="card tzcard">
-        <div class="card-h"><h2>Время</h2></div>
         <label class="f"><span>Часовой пояс</span><select id="tzsel"></select></label>
-        <p class="hint" id="tznow"></p>
+        <p class="foot" id="tznow"></p>
         <div class="msg" id="tzmsg"></div>
       </section>
-      <section class="card"><div class="card-h"><h2>Колонка</h2></div><dl class="about" id="about"></dl></section>
-      <p class="note">PIN и выход из панели — в «Обновлениях»: <a href="#updates">Доступ к панели</a>.</p>
+      <a class="card linkrow" href="#updates"><span>PIN и выход из панели</span><svg class="ic"><use href="#i-right"/></svg></a>
     </section>
 
     <section class="page" id="page-connections">
-      <header class="ph"><div class="ph-t"><h1>Колонка</h1><p class="sub">Ключи и пароли хранятся только на колонке и в браузер не отдаются</p></div></header>
+      <header class="ph"><div class="ph-t"><h1>Колонка</h1><p class="sub"><i class="dot" aria-hidden="true"></i><span class="line"></span></p></div></header>
       <div class="conns">
         <section class="card conn">
-          <div class="conn-h"><span class="badge"><svg class="ic"><use href="#i-cloud"/></svg></span><b>SoundCloud</b></div>
-          <p>Лайки и плейлисты. Вход — на самой колонке: <code>soundiya login</code></p>
+          <div class="conn-h"><span class="badge"><svg class="ic"><use href="#i-cloud"/></svg></span><div class="conn-t"><b>SoundCloud</b><p>Лайки и плейлисты</p></div></div>
           <span class="state" id="c-sc">–</span>
+          <p class="foot" id="c-schow" hidden>Вход на самой колонке: <code>soundiya login</code></p>
         </section>
         <section class="card conn">
-          <div class="conn-h"><span class="badge"><svg class="ic"><use href="#i-yt"/></svg></span><b>YouTube</b></div>
-          <p>Поиск работает без входа; лайки — после входа в аккаунт Google кодом.</p>
+          <div class="conn-h"><span class="badge"><svg class="ic"><use href="#i-yt"/></svg></span><div class="conn-t"><b>YouTube</b><p>Поиск, лайки и подписки</p></div></div>
           <div class="ytcode" id="ytcode" hidden>
             <span>Открой <a id="ytcodeurl" href="https://www.google.com/device" target="_blank" rel="noopener noreferrer">google.com/device</a> и введи код</span>
             <b id="ytcodetext"></b>
@@ -380,91 +381,97 @@
           <div class="msg" id="ytloginmsg"></div>
         </section>
         <section class="card conn">
-          <div class="conn-h"><span class="badge"><svg class="ic"><use href="#i-spark"/></svg></span><b>Gemini</b></div>
-          <p>Ключи — в разделе «Gemini»: <a href="#keys">Ключи Gemini</a>, или в Telegram: /admin → «узнай».</p>
-          <span class="state" id="c-keys">–</span>
+          <div class="conn-h"><span class="badge"><svg class="ic"><use href="#i-spark"/></svg></span><div class="conn-t"><b>Gemini</b><p>Ответы и разговор голосом</p></div></div>
+          <a class="state" id="c-keys" href="#keys">–</a>
         </section>
         <section class="card conn">
-          <div class="conn-h"><span class="badge"><svg class="ic"><use href="#i-tg"/></svg></span><b>Telegram-бот</b></div>
-          <p>Панель, PIN и настройки — в /admin.</p>
+          <div class="conn-h"><span class="badge"><svg class="ic"><use href="#i-tg"/></svg></span><div class="conn-t"><b>Telegram-бот</b><p>Управление и уведомления</p></div></div>
           <span class="state" id="c-bot">–</span>
         </section>
       </div>
+      <p class="foot out">Ключи и пароли хранятся только на колонке.</p>
     </section>
 
     <section class="page" id="page-charts">
-      <header class="ph ph-row"><div class="ph-t"><h1>Колонка</h1><p class="sub">Точка раз в 30 с за последние сутки. Хранятся только в памяти бота и начинаются заново после его перезапуска</p></div>
-        <div class="seg" id="rangeseg" role="group" aria-label="Период"><button type="button" data-range="900">15 мин</button><button type="button" data-range="3600">1 ч</button><button type="button" data-range="21600">6 ч</button><button type="button" data-range="86400">24 ч</button></div></header>
+      <header class="ph"><div class="ph-t"><h1>Колонка</h1><p class="sub"><i class="dot" aria-hidden="true"></i><span class="line"></span></p></div></header>
+      <div class="tbar"><div class="seg" id="rangeseg" role="group" aria-label="Период"><button type="button" data-range="900">15 мин</button><button type="button" data-range="3600">1 ч</button><button type="button" data-range="21600">6 ч</button><button type="button" data-range="86400">24 ч</button></div></div>
       <p class="note top2" id="chartsnote" hidden></p>
       <div class="cgrid">
         <section class="card gcard" id="g-cpu">
           <div class="ch-h"><b>Процессор</b><span class="ch-n">–</span></div>
-          <div class="ch-s"><span class="chsub">вся колонка и soundiya с ботом</span><span class="mm"></span></div>
+          <div class="ch-s"><span class="mm"></span></div>
           <svg class="chart" viewBox="0 0 600 150" preserveAspectRatio="none" aria-hidden="true"></svg>
-          <div class="legend"><span>вся колонка</span><span class="b">soundiya и бот</span></div>
+          <div class="legend"><span>Вся колонка</span><span class="b">soundiya и бот</span></div>
         </section>
         <section class="card gcard" id="g-temp">
           <div class="ch-h"><b>Температура</b><span class="ch-n">–</span></div>
-          <div class="ch-s"><span class="chsub">процессор</span><span class="mm"></span></div>
+          <div class="ch-s"><span class="mm"></span></div>
           <svg class="chart" viewBox="0 0 600 150" preserveAspectRatio="none" aria-hidden="true"></svg>
         </section>
         <section class="card gcard" id="g-mem">
           <div class="ch-h"><b>Память</b><span class="ch-n">–</span></div>
-          <div class="ch-s"><span class="chsub">занято</span><span class="mm"></span></div>
+          <div class="ch-s"><span class="mm"></span></div>
           <svg class="chart" viewBox="0 0 600 150" preserveAspectRatio="none" aria-hidden="true"></svg>
         </section>
         <section class="card gcard" id="g-wifi">
           <div class="ch-h"><b>Wi‑Fi</b><span class="ch-n">–</span></div>
-          <div class="ch-s"><span class="chsub">ближе к нулю — лучше</span><span class="mm"></span></div>
+          <div class="ch-s"><span class="mm"></span></div>
           <svg class="chart" viewBox="0 0 600 150" preserveAspectRatio="none" aria-hidden="true"></svg>
         </section>
       </div>
+      <p class="foot out">История за сутки. После перезапуска бота начинается заново.</p>
     </section>
 
     <section class="page" id="page-logs">
-      <header class="ph ph-row"><div class="ph-t"><h1>Колонка</h1><p class="sub">Последние 400 строк. Личное закрыто масками: id и имена, адреса, @бот, фразы и вопросы, ключи</p></div>
-        <div class="seg" id="logsrc" role="group" aria-label="Чей лог"><button type="button" data-src="bot">Бот</button><button type="button" data-src="soundiya">soundiya</button></div></header>
+      <header class="ph"><div class="ph-t"><h1>Колонка</h1><p class="sub"><i class="dot" aria-hidden="true"></i><span class="line"></span></p></div></header>
       <section class="card">
         <div class="ltool">
-          <label class="lsearch"><svg class="ic"><use href="#i-search"/></svg><input type="search" id="logq" placeholder="Найти в логе" aria-label="Найти в логе" autocomplete="off" maxlength="100"></label>
-          <div class="seg" id="logkind" role="group" aria-label="Какие строки"><button type="button" data-problems="0">Все строки</button><button type="button" data-problems="1">Только ошибки</button></div>
-          <label class="lsw"><button class="switch sm" type="button" role="switch" id="logauto" aria-checked="true" aria-label="Обновлять сами"><i></i></button><span>Обновлять сами</span></label>
-          <button class="btn sm" type="button" id="logcopy"><svg class="ic"><use href="#i-copy"/></svg>Скопировать</button>
-          <button class="btn sm" type="button" id="reportfile"><svg class="ic"><use href="#i-dl"/></svg>Отчёт файлом</button>
-          <button class="btn sm acc" type="button" id="reporttg"><svg class="ic"><use href="#i-tg"/></svg>Отчёт в Telegram</button>
+          <div class="lrow">
+            <div class="seg" id="logsrc" role="group" aria-label="Чей лог"><button type="button" data-src="bot">Бот</button><button type="button" data-src="soundiya">soundiya</button></div>
+            <div class="seg" id="logkind" role="group" aria-label="Какие строки"><button type="button" data-problems="0">Все</button><button type="button" data-problems="1">Ошибки</button></div>
+            <label class="lsearch"><svg class="ic"><use href="#i-search"/></svg><input type="search" id="logq" placeholder="Поиск" aria-label="Найти в логе" autocomplete="off" maxlength="100"></label>
+          </div>
+          <div class="lrow">
+            <label class="lsw"><button class="switch sm" type="button" role="switch" id="logauto" aria-checked="true" aria-label="Обновлять сами"><i></i></button><span>Обновлять</span></label>
+            <button class="btn sm" type="button" id="logcopy"><svg class="ic"><use href="#i-copy"/></svg>Скопировать</button>
+            <button class="btn sm" type="button" id="reportfile"><svg class="ic"><use href="#i-dl"/></svg>Отчёт файлом</button>
+            <button class="btn sm acc" type="button" id="reporttg"><svg class="ic"><use href="#i-tg"/></svg>Отчёт в Telegram</button>
+          </div>
         </div>
         <div class="msg" id="logmsg"></div>
         <div class="logbox" id="logbox" tabindex="0" role="log" aria-label="Строки лога"></div>
-        <div class="lfoot"><span id="loginfo"></span><span>Отчёт: версии, состояние, графики за час и 200 последних строк обоих логов — с теми же масками</span></div>
+        <p class="foot" id="loginfo"></p>
       </section>
+      <p class="foot out">Последние 400 строк. Личное скрыто.</p>
     </section>
 
     <section class="page" id="page-updates">
-      <header class="ph"><div class="ph-t"><h1>Колонка</h1><p class="sub" id="updsub">Релизы на GitHub</p></div><button class="btn sm" type="button" id="updcheck"><svg class="ic"><use href="#i-upd"/></svg>Проверить</button></header>
+      <header class="ph"><div class="ph-t"><h1>Колонка</h1><p class="sub"><i class="dot" aria-hidden="true"></i><span class="line"></span></p></div></header>
+      <div class="tbar"><button class="btn sm" type="button" id="updcheck"><svg class="ic"><use href="#i-upd"/></svg>Проверить</button><span class="foot" id="updsub"></span></div>
       <div class="msg top" id="updmsg"></div>
       <div class="ucards">
         <section class="card" id="u-bot">
-          <span class="eyebrow">Бот soundiya-tg</span>
+          <h2>Бот</h2>
           <div class="uv"><strong id="ubotv">–</strong><span class="pill" id="ubotpill" hidden></span></div>
           <div class="notes" id="ubotnotes" hidden><b id="ubotnotesh">Что нового</b><ul id="ubotnotelist"></ul></div>
           <div class="ubtns"><button class="btn acc" type="button" id="ubotgo" hidden></button><a class="btn" id="ubotgh" href="https://github.com/genaRijoff/soundiya-tg/releases" target="_blank" rel="noopener noreferrer"><svg class="ic"><use href="#i-open"/></svg>GitHub</a></div>
           <div class="msg" id="ubotmsg"></div>
-          <p class="uhow">Обновление — как кнопкой в Telegram: проверка SHA-256, не поднялась за 2 минуты — вернётся прежняя версия. Об итоге бот напишет в Telegram, панель переподключится сама.</p>
+          <p class="foot">Если новая версия не запустится, вернётся прежняя.</p>
         </section>
         <section class="card" id="u-sdy">
-          <span class="eyebrow">soundiya</span>
+          <h2>soundiya</h2>
           <div class="uv"><strong id="usdyv">–</strong><span class="pill" id="usdypill" hidden></span></div>
-          <p class="uhow">Сборка форка: новая версия автора с нашими патчами. Ставит автообновлятор колонки: музыка на время встанет, в конце — короткий гудок проверки звука.</p>
           <div class="ubtns"><button class="btn acc" type="button" id="usdygo" hidden></button><a class="btn" id="usdygh" href="https://github.com/genaRijoff/soundiya/releases" target="_blank" rel="noopener noreferrer"><svg class="ic"><use href="#i-open"/></svg>GitHub</a></div>
           <div class="msg" id="usdymsg"></div>
           <pre class="uout" id="usdyout" hidden></pre>
+          <p class="foot">Музыка ненадолго остановится.</p>
         </section>
       </div>
       <section class="card pincard">
         <div class="card-h"><h2>Доступ к панели</h2></div>
-        <p>PIN из 6 цифр. «Новый PIN» выкидывает все браузеры, этот тоже; сам PIN придёт тебе в Telegram. Панель открывается только из домашней сети.</p>
         <div class="pinrow"><button class="btn" type="button" id="newpin"><svg class="ic"><use href="#i-key"/></svg>Новый PIN</button><button class="btn logout" type="button"><svg class="ic"><use href="#i-logout"/></svg>Выйти из панели</button></div>
         <div class="msg" id="pinmsg"></div>
+        <p class="foot">Новый PIN придёт в Telegram, войти нужно будет заново.</p>
       </section>
     </section>
   </main>

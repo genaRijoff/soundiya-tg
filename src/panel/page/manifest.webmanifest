@@ -3,11 +3,11 @@
   "short_name": "soundiya",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#111116",
-  "theme_color": "#111116",
+  "background_color": "#0b0b14",
+  "theme_color": "#0b0b14",
   "icons": [
     {
-      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23111116'/%3E%3Cpath d='M26 44V20l18-4v24' fill='none' stroke='%23f47a2e' stroke-width='5' stroke-linejoin='round'/%3E%3Ccircle cx='21' cy='44' r='6' fill='%23f47a2e'/%3E%3Ccircle cx='39' cy='40' r='6' fill='%23f47a2e'/%3E%3C/svg%3E",
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%230b0b14'/%3E%3Ccircle cx='32' cy='32' r='16.5' fill='none' stroke='%238f70ff' stroke-width='7'/%3E%3C/svg%3E",
       "sizes": "any",
       "type": "image/svg+xml"
     }

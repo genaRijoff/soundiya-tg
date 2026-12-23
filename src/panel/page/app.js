@@ -72,6 +72,13 @@ function mmss(sec) {
   const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = String(sec % 60).padStart(2, '0');
   return h ? h + ':' + String(m).padStart(2, '0') + ':' + s : m + ':' + s;
 }
+// "3 ключа", "5 ключей": the word a number asks for.
+function plural(n, one, few, many) {
+  const d = n % 10, h = n % 100;
+  return n + ' ' + (d === 1 && h !== 11 ? one : d >= 2 && d <= 4 && (h < 12 || h > 14) ? few : many);
+}
+// The bot's words come in small letters (its menus use them inside a sentence).
+function cap(text) { return text ? text[0].toUpperCase() + text.slice(1) : ''; }
 // Covers only from SoundCloud's and YouTube's image servers (the page's CSP says the same).
 function okArt(url) { return /^https:\/\/([a-z0-9.-]+\.sndcdn\.com|i\.ytimg\.com)\//.test(url || ''); }
 // SoundCloud covers come in sizes: the list size is small, the player wants a bigger one.
@@ -91,6 +98,67 @@ function setCover(img, url) {
   img.onload = () => { img.hidden = false; };
   img.onerror = () => { img.hidden = true; };
   img.src = url;
+}
+
+// ---- motion ----
+// A spring without overshoot. It starts from where the thing is now, with the speed it has, so
+// any move can be caught and turned half-way. With "less motion" set, things just change place.
+const CALM = matchMedia('(prefers-reduced-motion: reduce)');
+function spring(values, response, draw) {
+  const w = 2 * Math.PI / response;
+  const s = { x: values.slice(), v: values.map(() => 0), to: values.slice(), frame: 0 };
+  let last = 0, done = null;
+  const tick = now => {
+    const dt = Math.max(0, Math.min(.064, (now - last) / 1000)); last = now;
+    let still = true;
+    for (let i = 0; i < s.x.length; i++) {
+      const a = s.x[i] - s.to[i], b = s.v[i] + w * a, e = Math.exp(-w * dt);
+      s.x[i] = s.to[i] + (a + b * dt) * e;
+      s.v[i] = (b - w * (a + b * dt)) * e;
+      if (Math.abs(s.x[i] - s.to[i]) > .3 || Math.abs(s.v[i]) > 8) still = false;
+    }
+    if (!still) { s.frame = requestAnimationFrame(tick); draw(s.x); return; }
+    const after = done;
+    s.set(s.to);
+    if (after) after();
+  };
+  s.set = to => { cancelAnimationFrame(s.frame); s.frame = 0; done = null; s.x = to.slice(); s.to = to.slice(); s.v.fill(0); draw(s.x); };
+  s.go = (to, after) => {
+    if (CALM.matches) { s.set(to); if (after) after(); return; }
+    s.to = to.slice(); done = after || null;
+    if (!s.frame) { last = performance.now(); s.frame = requestAnimationFrame(tick); }
+  };
+  return s;
+}
+// The mark under the chosen one of a few: it slides there.
+const thumbs = new Map();
+function slide(box) {
+  let t = thumbs.get(box);
+  if (!t) {
+    const el = document.createElement('span'); el.className = 'thumb'; el.setAttribute('aria-hidden', 'true');
+    box.prepend(el);
+    t = { el, placed: false, at: spring([0, 0, 0, 0], .35, ([x, y, w, h]) => {
+      el.style.transform = 'translate(' + x + 'px, ' + y + 'px)'; el.style.width = w + 'px'; el.style.height = h + 'px';
+    }) };
+    thumbs.set(box, t);
+    // Its page is shown, or the window changes.
+    new ResizeObserver(() => slide(box)).observe(box);
+  }
+  const on = box.querySelector('.on');
+  t.el.hidden = !on;
+  if (!on || !on.offsetWidth) { t.placed = false; return; }
+  const to = [on.offsetLeft, on.offsetTop, on.offsetWidth, on.offsetHeight];
+  if (t.placed) t.at.go(to); else { t.placed = true; t.at.set(to); }
+}
+// A row of buttons, one of them chosen.
+function choose(box, chosen) {
+  box.querySelectorAll('button').forEach(b => {
+    const on = chosen(b);
+    b.dataset.w = b.textContent; // keeps the width of the bold word (app.css)
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+  slide(box);
 }
 
 // ---- sign-in ----
@@ -118,7 +186,7 @@ function go(name) {
   // Older links: the music pages are the player now, Gemini is the conversation.
   if (name === 'soundcloud' || name === 'youtube' || name === 'music') { setSource(name === 'youtube' ? 'yt' : stored('source', 'sc')); name = 'player'; }
   if (name === 'gemini') name = 'assistant';
-  const part = PARTS[name];
+  const part = PARTS[name], from = view;
   view = part ? 'assistant' : VIEWS.includes(name) ? name : 'home';
   const mark = (a, on) => {
     a.classList.toggle('on', on);
@@ -127,7 +195,9 @@ function go(name) {
   const section = STATION.includes(view) ? 'station' : view;
   document.querySelectorAll('[data-view]').forEach(a => mark(a, a.dataset.view === section));
   document.querySelectorAll('[data-tab]').forEach(a => mark(a, a.dataset.tab.split(' ').includes(view)));
-  document.querySelectorAll('.page').forEach(p => p.classList.toggle('on', p.id === 'page-' + view));
+  // Between «Колонка»'s parts the heading and the tabs stay as they are; only what is under them changes.
+  const within = section === 'station' && STATION.includes(from);
+  document.querySelectorAll('.page').forEach(p => { p.classList.toggle('on', p.id === 'page-' + view); p.classList.toggle('part', within); });
   if (section === 'station') placeTabs();
   closeSheet();
   renderMini();
@@ -144,52 +214,131 @@ function go(name) {
 }
 // «Колонка»'s tabs go under the open part's heading; on a phone the open one is scrolled into sight.
 function placeTabs() {
-  const bar = $('ktabs');
+  const bar = $('ktabs'), was = bar.scrollLeft;
   $('page-' + view).querySelector('.ph').after(bar);
+  bar.scrollLeft = was;
   let open = null;
   bar.querySelectorAll('a').forEach(a => {
     const on = a.dataset.part === view;
     a.classList.toggle('on', on);
     if (on) { a.setAttribute('aria-current', 'page'); open = a; } else a.removeAttribute('aria-current');
   });
-  if (open) bar.scrollLeft = open.offsetLeft - (bar.clientWidth - open.offsetWidth) / 2;
+  slide(bar);
+  if (open) bar.scrollTo({ left: open.offsetLeft - (bar.clientWidth - open.offsetWidth) / 2, behavior: CALM.matches ? 'auto' : 'smooth' });
 }
 window.addEventListener('hashchange', () => go(location.hash.slice(1)));
 
 // ---- the whole player as a sheet over the page (on a phone) ----
-function openSheet() {
-  if (!PHONE.matches) { if (view !== 'player') location.hash = '#player'; return; }
+// It comes out of the mini player and goes back into it. A finger moves it one to one; let go,
+// it carries on with the finger's speed to where that was heading.
+let sheetOpen = false, sheetHome = 0;
+const panel = spring([0], .35, ([y]) => {
+  const el = $('player').style;
+  el.transform = y ? 'translateY(' + y + 'px)' : '';
+  el.borderRadius = y > 0 ? '28px 28px 0 0' : '';
+  el.opacity = y > sheetHome - 90 ? String(Math.max(0, (sheetHome - y) / 90)) : '';
+});
+function raiseSheet() {
+  if ($('app').classList.contains('sheet')) return;
+  sheetHome = $('mini').hidden ? innerHeight - 80 : $('mini').getBoundingClientRect().top;
   $('app').classList.add('sheet');
   document.body.style.overflow = 'hidden';
-  renderMini();
+  $('player').scrollTop = 0;
+  panel.set([sheetHome]);
 }
-function closeSheet() {
+function dropSheet() {
+  sheetOpen = false;
   $('app').classList.remove('sheet');
   document.body.style.overflow = '';
+  panel.set([0]);
   renderMini();
 }
+function settleSheet(open, speed) {
+  sheetOpen = open;
+  if (!open) renderMini();
+  if (speed) panel.v[0] = speed;
+  panel.go([open ? 0 : sheetHome], open ? renderMini : dropSheet);
+}
+function openSheet() {
+  if (!PHONE.matches) { if (view !== 'player') location.hash = '#player'; return; }
+  raiseSheet();
+  settleSheet(true);
+}
+function closeSheet() { if ($('app').classList.contains('sheet')) settleSheet(false); }
 $('miniopen').addEventListener('click', openSheet);
 $('sheetclose').addEventListener('click', closeSheet);
-PHONE.addEventListener('change', () => { closeSheet(); renderMini(); });
+PHONE.addEventListener('change', dropSheet);
+
+// Dragging: up from the mini player, down by the sheet's top part.
+function dragSheet(handle) {
+  let d = null;
+  const grab = y => { d.moved = true; d.y = y; raiseSheet(); d.from = panel.x[0]; panel.set(panel.x); handle.setPointerCapture(d.id); };
+  handle.addEventListener('pointerdown', e => {
+    if (!PHONE.matches || !e.isPrimary || e.button) return;
+    d = { id: e.pointerId, x: e.clientX, y: e.clientY, from: 0, moved: false, track: [[e.timeStamp, e.clientY]] };
+    if (panel.frame) grab(e.clientY); // caught on its way
+  });
+  handle.addEventListener('pointermove', e => {
+    if (!d || e.pointerId !== d.id) return;
+    const dy = e.clientY - d.y;
+    if (!d.moved) {
+      if (Math.max(Math.abs(dy), Math.abs(e.clientX - d.x)) < 8) return;
+      if (Math.abs(e.clientX - d.x) > Math.abs(dy)) { d = null; return; }
+      grab(e.clientY);
+    }
+    d.track.push([e.timeStamp, e.clientY]);
+    while (d.track.length > 2 && e.timeStamp - d.track[0][0] > 100) d.track.shift();
+    let y = d.from + e.clientY - d.y;
+    // Past the top it gives way less and less.
+    if (y < 0) y = y * innerHeight * .55 / (innerHeight - .55 * y);
+    d.at = Math.min(y, sheetHome);
+    if (!CALM.matches) panel.set([d.at]);
+  });
+  const end = e => {
+    if (!d || e.pointerId !== d.id) return;
+    const g = d; d = null;
+    if (!g.moved) return;
+    // The click that ends a drag is not a press.
+    const eat = c => { c.stopPropagation(); c.preventDefault(); };
+    handle.addEventListener('click', eat, { capture: true });
+    setTimeout(() => handle.removeEventListener('click', eat, { capture: true }), 60);
+    const [t0, y0] = g.track[0], [t1, y1] = g.track[g.track.length - 1];
+    const speed = e.type === 'pointerup' && t1 > t0 && e.timeStamp - t1 < 80 ? (y1 - y0) / (t1 - t0) * 1000 : 0;
+    const at = g.at === undefined ? g.from : g.at;
+    settleSheet(at + speed * .499 < sheetHome / 2, speed);
+  };
+  handle.addEventListener('pointerup', end);
+  handle.addEventListener('pointercancel', end);
+  handle.addEventListener('dragstart', e => e.preventDefault());
+}
+dragSheet($('miniopen'));
+dragSheet($('player').querySelector('.np-sheet'));
+dragSheet($('player').querySelector('.np-top'));
 
 // ---- the player ----
 function current() { return player && player.index > 0 ? player.queue[player.index - 1] : null; }
 
+// The rings around the covers: how much of the track has gone.
+function ring(id, pct) {
+  const c = $(id);
+  c.style.strokeDashoffset = 100 - pct;
+  c.classList.toggle('some', pct > 0);
+}
 function drawPosition() {
   const t = clock.running ? clock.pos + (Date.now() - clock.at) / 1000 : clock.pos;
   const pos = clock.dur ? Math.min(t, clock.dur) : t;
   $('pos').textContent = mmss(pos);
   const pct = clock.dur ? Math.min(100, pos / clock.dur * 100) : 0;
-  if (!seekDrag) { $('progress').style.width = pct + '%'; $('seekdot').style.left = pct + '%'; }
+  if (!seekDrag) { $('progress').style.width = pct + '%'; $('seekdot').style.left = pct + '%'; ring('npring', pct); }
   $('miniprogress').style.width = pct + '%';
-  $('hpbar').style.width = pct + '%';
+  ring('hpring', pct);
   $('hppos').textContent = mmss(pos);
 }
 setInterval(drawPosition, 500);
 
 function stateText(s) {
-  if (s.voice) return '🎙 голосовое сообщение';
-  if (s.state === 'loading') return 'загружаю трек…';
+  if (s.voice) return 'голосовое сообщение';
+  if (s.state === 'loading') return 'загружаю…';
   if (s.state === 'paused') return 'пауза';
   return s.sleep ? 'сон через ' + s.sleep + ' мин' : '';
 }
@@ -220,16 +369,17 @@ function renderPlayer(s) {
   $('openbtn').disabled = !(t && okPage(t.url));
   $('openbtn').title = t && t.source === 'youtube' ? 'Открыть на YouTube' : 'Открыть на SoundCloud';
   if (!volDragging && typeof s.volume === 'number') setVolume(s.volume);
-  for (const b of $('sleepseg').children) b.classList.toggle('on', Number(b.dataset.min) === 0 && !s.sleep);
+  choose($('sleepseg'), b => Number(b.dataset.min) === 0 && !s.sleep);
   $('sleeptext').textContent = s.sleep ? 'Сон через ' + s.sleep + ' мин' : 'Таймер сна';
   $('sleepbtn').classList.toggle('on', !$('sleeppop').hidden || !!s.sleep);
-  $('sheetq').textContent = s.queue.length && s.index ? 'очередь ' + s.index + '/' + s.queue.length : '';
+  $('sheetq').textContent = s.queue.length && s.index ? s.index + ' из ' + s.queue.length : '';
   renderQueue(s);
   renderMini();
   renderLike(s);
   markPlaying();
   if (signedIn !== s.signed_in) { signedIn = s.signed_in; renderForYou(); loadMine(); }
-  setState($('c-sc'), s.signed_in ? 'вход выполнен' : 'без входа: лайки и плейлисты недоступны', s.signed_in);
+  setState($('c-sc'), s.signed_in ? 'Вход выполнен' : 'Без входа', s.signed_in ? true : null);
+  $('c-schow').hidden = !!s.signed_in;
   renderAbout(s);
   renderYtForYou();
   online(true);
@@ -251,8 +401,7 @@ function renderHomePlayer(t, s, idle, art) {
 function renderMini() {
   const t = current();
   const playing = !!t && !!player && player.state !== 'idle';
-  const sheet = $('app').classList.contains('sheet');
-  const show = playing && !sheet && !FORMS.includes(view) && (PHONE.matches || !['home', 'player'].includes(view));
+  const show = playing && !sheetOpen && !FORMS.includes(view) && (PHONE.matches || !['home', 'player'].includes(view));
   $('mini').hidden = !show;
   $('app').classList.toggle('withmini', show);
   if (!show) return;
@@ -285,13 +434,18 @@ function markPlaying() {
 }
 async function jump(n) { await run($('actmsg'), 'Включаю…', { do: 'jump', n }); }
 
+// One line under the heading of the home page and of «Колонка»'s parts, the same everywhere.
 let reachable = true;
 function online(ok) {
   reachable = ok;
   $('logo').classList.toggle('off', !ok);
-  $('statusdot').classList.toggle('off', !ok);
-  $('homedot').classList.toggle('off', !ok);
+  renderStatus();
   renderHomeState();
+}
+function renderStatus() {
+  const up = station && has(station.uptime) ? ' · работает ' + uptimeText(station.uptime) : '';
+  document.querySelectorAll('.sub .dot').forEach(d => d.classList.toggle('off', !reachable));
+  document.querySelectorAll('.sub .line').forEach(l => { l.textContent = reachable ? 'На связи' + up : 'Нет связи с колонкой'; });
 }
 
 async function refresh() {
@@ -338,9 +492,9 @@ const HEARTS = ['likebtn', 'hplike'];
 function renderLike(s) {
   const t = current();
   const can = !!t && s.state !== 'idle' && (t.source !== 'youtube' || !!videoOf(t));
-  $('likebtn').parentElement.classList.toggle('has-like', can);
   for (const id of HEARTS) {
     const b = $(id);
+    b.parentElement.classList.toggle('has-like', can);
     b.hidden = !can;
     if (likeBusy) continue;
     b.setAttribute('aria-pressed', String(s.liked === true));
@@ -365,6 +519,10 @@ HEARTS.forEach(id => $(id).addEventListener('click', () => toggleLike($(id))));
 
 // Seek: press or drag on the bar.
 let seekDrag = false;
+function showSeek(f) {
+  $('progress').style.width = f * 100 + '%'; $('seekdot').style.left = f * 100 + '%';
+  ring('npring', f * 100);
+}
 function seekFraction(e) {
   const r = $('seek').getBoundingClientRect();
   return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
@@ -372,11 +530,11 @@ function seekFraction(e) {
 $('seek').addEventListener('pointerdown', e => {
   if (!clock.dur) return;
   seekDrag = true; $('seek').classList.add('drag'); $('seek').setPointerCapture(e.pointerId);
-  const f = seekFraction(e); $('progress').style.width = f * 100 + '%'; $('seekdot').style.left = f * 100 + '%';
+  showSeek(seekFraction(e));
 });
 $('seek').addEventListener('pointermove', e => {
   if (!seekDrag) return;
-  const f = seekFraction(e); $('progress').style.width = f * 100 + '%'; $('seekdot').style.left = f * 100 + '%';
+  const f = seekFraction(e); showSeek(f);
   $('pos').textContent = mmss(f * clock.dur);
 });
 $('seek').addEventListener('pointerup', async e => {
@@ -440,42 +598,44 @@ function showQueue(on) {
 $('qbtn').addEventListener('click', () => showQueue($('qpop').hidden));
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
-  if ($('app').classList.contains('sheet')) closeSheet();
+  if (sheetOpen) closeSheet();
   else if (!$('qpop').hidden) showQueue(false);
 });
 
-// ---- the speaker's numbers: tiles on the speaker's page, one line on the home page ----
+// ---- the speaker's numbers: tiles on the home page ----
 let station = null;
-function tile(id, number, unit, fill, caption, level) {
+function tile(id, number, unit, caption, level) {
   const el = $(id);
   const n = el.querySelector('.n');
   n.textContent = number;
   if (unit) { const u = document.createElement('small'); u.textContent = unit; n.append(u); }
-  el.querySelector('.bar i').style.width = Math.max(0, Math.min(100, fill || 0)) + '%';
   el.querySelector('.c').textContent = caption || '';
   el.classList.toggle('warn', level === 'warn');
   el.classList.toggle('bad', level === 'bad');
 }
 function wifiWord(dbm) {
-  if (dbm >= -55) return 'сигнал отличный';
-  if (dbm >= -67) return 'сигнал хороший';
-  if (dbm >= -75) return 'сигнал слабый';
-  return 'сигнал очень слабый';
+  if (dbm >= -55) return 'Сигнал отличный';
+  if (dbm >= -67) return 'Сигнал хороший';
+  if (dbm >= -75) return 'Сигнал слабый';
+  return 'Сигнал очень слабый';
 }
 function uptimeText(sec) {
   const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
   return d ? d + ' д ' + h + ' ч' : h ? h + ' ч ' + m + ' мин' : m + ' мин';
 }
 const has = v => typeof v === 'number';
-// A tile's small graph: the last points of one number, scaled to `lo`..`hi`.
-function spark(id, values, lo, hi) {
+// A tile's small graph: the last points of one number, scaled to themselves, with `room` around
+// them at least (a steady number stays a calm line).
+function spark(id, values, room) {
   const svg = $(id).querySelector('.spark');
   if (!svg) return;
   const pts = values.map((v, i) => [i, v]).filter(([, v]) => has(v));
   if (pts.length < 2) { svg.style.visibility = 'hidden'; return; }
   svg.style.visibility = '';
+  const all = pts.map(p => p[1]), min = Math.min(...all), max = Math.max(...all), pad = Math.max(room, (max - min) * .3);
+  const lo = min - pad, hi = max + pad;
   const n = values.length - 1 || 1;
-  const xy = pts.map(([i, v]) => (i / n * 200).toFixed(1) + ',' + (34 - Math.max(0, Math.min(1, (v - lo) / (hi - lo))) * 30).toFixed(1)).join(' ');
+  const xy = pts.map(([i, v]) => (i / n * 200).toFixed(1) + ',' + (34 - (v - lo) / (hi - lo) * 28).toFixed(1)).join(' ');
   svg.querySelector('polyline').setAttribute('points', xy);
   svg.querySelector('polygon').setAttribute('points', pts[0][0] / n * 200 + ',34 ' + xy + ' ' + (pts[pts.length - 1][0] / n * 200) + ',34');
 }
@@ -487,57 +647,67 @@ function renderStation(s) {
   $('t-temp').hidden = !has(s.temp);
   $('t-data').hidden = has(s.temp);
   if (has(s.temp)) {
-    tile('t-temp', String(Math.round(s.temp)), '°C', s.temp, 'процессор', s.temp > 80 ? 'warn' : '');
-    spark('t-temp', col('temp'), 30, 90);
+    tile('t-temp', String(Math.round(s.temp)), '°C', s.temp > 80 ? 'Высокая' : 'В норме', s.temp > 80 ? 'warn' : '');
+    spark('t-temp', col('temp'), 1);
   }
-  spark('t-mem', col('mem'), 0, 100);
-  spark('t-cpu', col('cpu'), 0, 100);
-  spark('t-wifi', col('wifi'), -90, -30);
+  spark('t-mem', col('mem'), 1);
+  spark('t-cpu', col('cpu'), 3);
+  spark('t-wifi', col('wifi'), 3);
   if (has(s.mem_used) && has(s.mem_total)) {
-    const pct = s.mem_used / s.mem_total * 100;
-    tile('t-mem', String(s.mem_used), 'из ' + s.mem_total + ' МБ', pct, 'свободно ' + (s.mem_total - s.mem_used) + ' МБ', pct > 90 ? 'warn' : '');
-  } else tile('t-mem', '–', '', 0, 'нет данных');
-  if (has(s.cpu)) tile('t-cpu', String(s.cpu), '%', s.cpu, has(s.own) ? 'soundiya и бот — ' + s.own + ' %' : 'загрузка', s.cpu > 90 ? 'warn' : '');
-  else tile('t-cpu', '–', '', 0, 'считаю…');
-  if (has(s.wifi)) tile('t-wifi', String(s.wifi).replace('-', '−'), 'дБм', (s.wifi + 90) / 60 * 100, wifiWord(s.wifi), s.wifi < -75 ? 'warn' : '');
-  else tile('t-wifi', '–', '', 0, 'нет данных');
+    const full = s.mem_used / s.mem_total > .9;
+    tile('t-mem', String(s.mem_used), 'МБ', 'Из ' + s.mem_total + ' МБ' + (full ? ', почти вся' : ''), full ? 'warn' : '');
+  } else tile('t-mem', '–', '', 'Нет данных');
+  if (has(s.cpu)) tile('t-cpu', String(s.cpu), '%', has(s.own) ? 'Бот и soundiya: ' + s.own + ' %' : 'Вся колонка', s.cpu > 90 ? 'warn' : '');
+  else tile('t-cpu', '–', '', 'Считаю…');
+  if (has(s.wifi)) tile('t-wifi', minus(s.wifi), 'дБм', wifiWord(s.wifi), s.wifi < -75 ? 'warn' : '');
+  else tile('t-wifi', '–', '', 'Нет данных');
   if (has(s.data_free) && has(s.data_total)) {
     const low = s.data_free < 5;
-    tile('t-data', String(s.data_free), 'МБ', (s.data_total - s.data_free) / s.data_total * 100,
-      low ? 'мало места: обновления могут не встать' : 'из ' + s.data_total + ' МБ', low ? 'bad' : '');
-  } else tile('t-data', '–', '', 0, 'нет данных');
+    tile('t-data', String(s.data_free), 'МБ', low ? 'Мало места для обновлений' : 'Из ' + s.data_total + ' МБ', low ? 'bad' : '');
+  } else tile('t-data', '–', '', 'Нет данных');
   $('ver').textContent = s.bot ? 'v' + s.bot : '';
-  setState($('c-bot'), s.bot ? 'работает · версия ' + s.bot : 'работает', true);
-  const line = 'Яндекс Станция Мини' + (s.bot ? ' · бот ' + s.bot : '') + (s.soundiya ? ' · soundiya ' + s.soundiya : '') + (has(s.uptime) ? ' · работает ' + uptimeText(s.uptime) : '');
-  $('status').textContent = line;
-  $('homesub').textContent = line;
+  setState($('c-bot'), 'Работает', true);
+  facts($('device'), [
+    ['Модель', 'Яндекс Станция Мини'],
+    ['Бот', bare(s.bot) || '–'],
+    ['soundiya', bare(s.soundiya) || '–'],
+    ['Без перезапуска', has(s.uptime) ? uptimeText(s.uptime) : '–'],
+  ]);
+  renderStatus();
   renderHomeState();
+}
+// A version without its "v".
+function bare(v) { return String(v || '').replace(/^v(?=\d)/, ''); }
+// Rows of a name and a value (`bad` when it needs a look), drawn again only when they change.
+function facts(el, rows) {
+  const sig = JSON.stringify(rows);
+  if (el.dataset.sig === sig) return;
+  el.dataset.sig = sig;
+  el.replaceChildren(...rows.flatMap(([name, value, bad]) => {
+    const dt = document.createElement('dt'); dt.textContent = name;
+    const dd = document.createElement('dd'); dd.textContent = value; if (bad) dd.className = 'bad';
+    return [dt, dd];
+  }));
 }
 // «Состояние» on the home page: soundiya, «узнай», the conversation, the keys, the space.
 function renderHomeState() {
   const s = station || {}, g = gemini;
-  const rows = [['soundiya', reachable ? 'на связи' + (s.soundiya ? ' · ' + s.soundiya : '') : 'нет связи', reachable ? '' : 'bad']];
+  const rows = [['soundiya', reachable ? 'На связи' : 'Нет связи', !reachable]];
   if (g) {
-    rows.push(['«Алиса, узнай»', g.ask.on ? 'включено' : 'выключено', g.ask.on ? '' : 'idle']);
-    rows.push(['Разговор с ' + g.talk.with, g.talk.on ? 'включён' : 'выключен', g.talk.on ? '' : 'idle']);
+    rows.push(['«Алиса, узнай»', g.ask.on ? 'Включено' : 'Выключено']);
+    rows.push(['Разговор с ' + g.talk.with, g.talk.on ? 'Включён' : 'Выключен']);
     const k = g.keys, ok = k.count - k.paused;
-    rows.push(['Ключи Gemini', k.count ? ok + ' из ' + k.count + ' работают' : 'нет ключей', k.count && ok ? '' : 'bad']);
+    rows.push(['Ключи Gemini', k.count ? ok + ' из ' + k.count : 'Нет', !ok]);
   }
-  if (has(s.data_free) && has(s.data_total)) rows.push(['Свободно на /data', s.data_free + ' из ' + s.data_total + ' МБ', s.data_free < 5 ? 'bad' : '']);
-  const sig = JSON.stringify(rows);
-  if ($('hstate').dataset.sig === sig) return;
-  $('hstate').dataset.sig = sig;
-  $('hstate').replaceChildren(...rows.flatMap(([k, v, cls]) => {
-    const dt = document.createElement('dt'); dt.textContent = k;
-    const dd = document.createElement('dd'); dd.textContent = v; if (cls) dd.className = cls;
-    return [dt, dd];
-  }));
+  if (has(s.data_free) && has(s.data_total)) rows.push(['Свободно на диске', s.data_free + ' из ' + s.data_total + ' МБ', s.data_free < 5]);
+  facts($('hstate'), rows);
 }
 // ---- time zone ----
 function renderZone(z) {
   $('tzsel').replaceChildren(...z.zones.map(o => option(o.id, o.name + ' · ' + o.utc, o.id === z.zone)),
     option('', 'Как на часах колонки · ' + z.station, !z.zone));
-  $('tznow').textContent = 'Сейчас у бота: ' + z.now + '. По этому времени бот называет паузы ключей Gemini, а Gemini знает, который час. Летнее время переводится само.';
+  // "среда, 23 декабря 2026, 09:51" → "23 декабря, 09:51"
+  $('tznow').textContent = 'Сейчас ' + z.now.replace(/^[^,]+, /, '').replace(/ \d{4},/, ',');
 }
 async function loadZone() {
   const z = await api('/api/zone');
@@ -671,10 +841,10 @@ function listLoading(box) {
 function setSource(src) {
   source = src === 'yt' ? 'yt' : 'sc';
   store('source', source);
-  for (const b of $('srcswitch').children) { const on = b.dataset.src === source; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
+  choose($('srcswitch'), b => b.dataset.src === source);
   $('src-sc').hidden = source !== 'sc';
   $('src-yt').hidden = source !== 'yt';
-  $('query').placeholder = source === 'yt' ? 'Поиск на YouTube' : 'Поиск в SoundCloud или ссылка';
+  $('query').placeholder = source === 'yt' ? 'Поиск на YouTube' : 'Поиск или ссылка';
   $('resultsbox').hidden = true;
   renderRecent();
   if (source === 'yt') loadYouTubeLists(false);
@@ -743,19 +913,20 @@ $('resultsclose').addEventListener('click', () => { $('resultsbox').hidden = tru
 function renderForYou() {
   const el = $('homemsg');
   const buttons = [
-    quick(GLYPH_WAVE, 'Волна', signedIn ? 'похожее на ваши лайки' : 'похожее на трек', () => run(el, 'Подбираю волну…', { do: 'wave' })),
+    quick(GLYPH_WAVE, 'Волна', signedIn ? 'По твоим лайкам' : 'По треку', () => run(el, 'Подбираю волну…', { do: 'wave' })),
   ];
-  if (signedIn) buttons.push(quick(GLYPH_LIKES, 'Мои лайки', 'включить все', () => run(el, 'Включаю лайки…', { do: 'likes' })));
-  buttons.push(quick(GLYPH_SIMILAR, 'Похожее', 'на то, что играет', () => run(el, 'Подбираю похожие…', { do: 'similar' })));
+  if (signedIn) buttons.push(quick(GLYPH_LIKES, 'Мои лайки', 'Включить все', () => run(el, 'Включаю лайки…', { do: 'likes' })));
+  buttons.push(quick(GLYPH_SIMILAR, 'Похожее', 'На то, что играет', () => run(el, 'Подбираю похожие…', { do: 'similar' })));
   $('foryou').replaceChildren(...buttons);
 }
 function renderGenres() {
-  $('genres').replaceChildren(...GENRES.map(([label, word]) => {
-    const b = document.createElement('button'); b.type = 'button'; b.textContent = label;
-    b.classList.toggle('on', word === genre);
+  const box = $('genres');
+  if (!box.children.length) box.append(...GENRES.map(([label, word]) => {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.dataset.word = word;
     b.onclick = () => { genre = word; renderGenres(); loadChart(); };
     return b;
   }));
+  choose(box, b => b.dataset.word === genre);
 }
 async function loadChart() {
   const box = $('chartbox');
@@ -781,7 +952,7 @@ async function loadMine() {
   if (pl.error) $('playlistsempty').textContent = pl.error;
   else {
     $('playlistsempty').hidden = pl.length > 0; $('playlistsempty').textContent = 'Плейлистов нет';
-    $('playlists').replaceChildren(...pl.map(p => card(p.art, p.title || '(без названия)', p.count + ' тр.' + (p.user ? ' · ' + p.user : ''),
+    $('playlists').replaceChildren(...pl.map(p => card(p.art, p.title || 'Без названия', plural(p.count, 'трек', 'трека', 'треков') + (p.user ? ' · ' + p.user : ''),
       () => run($('minemsg'), 'Включаю «' + (p.title || 'плейлист') + '»…', { do: 'playlist', id: p.id }))));
   }
   if (likes.error) { const none = $('likesempty'); none.hidden = false; none.textContent = likes.error; }
@@ -800,21 +971,21 @@ function renderYtForYou() {
   if ($('ytforyou').dataset.sig === sig) return;
   $('ytforyou').dataset.sig = sig;
   const buttons = [
-    quick(GLYPH_MIX, 'Микс по треку', video ? 'похожее на это видео' : 'включи видео с YouTube', async () => {
+    quick(GLYPH_MIX, 'Микс по треку', video ? 'По этому видео' : 'По видео с YouTube', async () => {
       const v = current() && current().source === 'youtube' ? videoOf(current()) : null;
-      if (!v) { show(el, 'Сначала включи что-нибудь с YouTube — микс подберётся к нему', true); return; }
+      if (!v) { show(el, 'Сначала включи видео с YouTube, микс подберётся к нему', true); return; }
       busy(el, 'Подбираю микс…');
       const r = await list({ kind: 'ytmix', video: v });
       if (r.error || !r.length) { show(el, r.error || 'YouTube не дал микс', true); return; }
       playVideos(r, 0, el);
     }),
-    quick(GLYPH_LIKES, 'Мои лайки', signed ? 'включить все' : 'после входа', async () => {
+    quick(GLYPH_LIKES, 'Мои лайки', signed ? 'Включить все' : 'После входа', async () => {
       if (!signed) { show(el, 'Нужен вход в YouTube: «Колонка» → YouTube → «Войти»', true); return; }
       const r = ytLikes.length ? ytLikes : await list({ kind: 'ytliked' });
       if (r.error || !r.length) { show(el, r.error || 'Лайков пока нет', true); return; }
       playVideos(r, 0, el);
     }),
-    quick(GLYPH_STAR, 'Рекомендации', signed ? 'что советует YouTube' : 'после входа', async () => {
+    quick(GLYPH_STAR, 'Рекомендации', signed ? 'Что советует YouTube' : 'После входа', async () => {
       if (!signed) { show(el, 'Нужен вход в YouTube: «Колонка» → YouTube → «Войти»', true); return; }
       busy(el, 'Беру рекомендации…');
       const r = await list({ kind: 'ytrecs' });
@@ -866,7 +1037,7 @@ async function refreshYouTube() {
 }
 function renderYouTube(r) {
   if (r.error) {
-    setState($('c-yt'), r.error, false); $('ytlogin').hidden = true; $('ytcode').hidden = true;
+    setState($('c-yt'), cap(r.error), false); $('ytlogin').hidden = true; $('ytcode').hidden = true;
     return;
   }
   const was = yt && yt.signed_in;
@@ -874,7 +1045,7 @@ function renderYouTube(r) {
   if (was !== undefined && was !== r.signed_in) { ytLoaded = 0; ytLikes = []; if (source === 'yt') loadYouTubeLists(true); }
   renderYtForYou();
   const who = r.name ? ' · ' + r.name : '';
-  setState($('c-yt'), r.signed_in ? 'вход выполнен' + who : r.code ? 'жду код…' : 'без входа', r.signed_in ? true : null);
+  setState($('c-yt'), r.signed_in ? 'Вход выполнен' + who : r.code ? 'Жду код…' : 'Без входа', r.signed_in ? true : null);
   $('ytlogin').hidden = false;
   $('ytlogin').textContent = r.signed_in ? 'Выйти' : r.code ? 'Новый код' : 'Войти';
   const waiting = !r.signed_in && !!r.code;
@@ -883,7 +1054,7 @@ function renderYouTube(r) {
     $('ytcodetext').textContent = r.code;
     const url = /^https:\/\/(www\.)?google\.com\/[A-Za-z0-9/_-]*$/.test(r.url || '') ? r.url : 'https://www.google.com/device';
     $('ytcodeurl').href = url; $('ytcodeurl').textContent = url.replace(/^https:\/\/(www\.)?/, '');
-    $('ytcodeleft').textContent = r.expires_in ? 'код действует ещё ' + Math.max(1, Math.round(r.expires_in / 60)) + ' мин' : '';
+    $('ytcodeleft').textContent = r.expires_in ? 'Код действует ещё ' + Math.max(1, Math.round(r.expires_in / 60)) + ' мин' : '';
   }
   if (r.problem && !r.signed_in && !waiting) show($('ytloginmsg'), 'Вход не удался: ' + r.problem, true);
   clearTimeout(ytLoginTimer);
@@ -899,21 +1070,13 @@ $('ytlogin').addEventListener('click', async () => {
 
 // ---- the speaker's state ----
 function renderAbout(s) {
-  const names = { playing: 'играет', paused: 'пауза', loading: 'загружает трек', idle: 'ничего не играет' };
-  const rows = [
-    ['Плеер', names[s.state] || s.state, true],
-    ['Громкость', typeof s.volume === 'number' ? s.volume + ' %' : '—', true],
-    ['Таймер сна', s.sleep ? 'через ' + s.sleep + ' мин' : 'выключен', true],
-    ['В очереди', s.queue.length + ' тр.', true],
-  ];
-  const sig = JSON.stringify(rows);
-  if ($('about').dataset.sig === sig) return;
-  $('about').dataset.sig = sig;
-  $('about').replaceChildren(...rows.flatMap(([k, v, plain]) => {
-    const dt = document.createElement('dt'); dt.textContent = k;
-    const dd = document.createElement('dd'); dd.textContent = v; if (plain) dd.className = 'plain';
-    return [dt, dd];
-  }));
+  const names = { playing: 'Играет', paused: 'Пауза', loading: 'Загружает трек', idle: 'Ничего не играет' };
+  facts($('about'), [
+    ['Плеер', names[s.state] || s.state],
+    ['Громкость', has(s.volume) ? Math.round(s.volume / 10) + ' из 10' : '–'],
+    ['Таймер сна', s.sleep ? 'Через ' + s.sleep + ' мин' : 'Выключен'],
+    ['В очереди', s.queue.length ? plural(s.queue.length, 'трек', 'трека', 'треков') : 'Пусто'],
+  ]);
 }
 
 // ---- Gemini: the conversation and «узнай» ----
@@ -933,26 +1096,29 @@ function applySettings(r) {
   formDirty = false;
   $('gform').hidden = false;
   renderSettings();
-  const k = r.keys;
-  const keys = k.count ? 'ключей: ' + k.count + (k.paused ? ' (на паузе: ' + k.paused + ')' : '') : 'ключей нет';
-  setState($('c-keys'), k.count ? keys : 'ключей нет: добавь в «Gemini»', k.count ? (k.paused < k.count ? true : false) : false);
-  $('gsub').textContent = 'Разговор и «Алиса, узнай» · ' + keys;
+  const { count, paused } = r.keys, keys = plural(count, 'ключ', 'ключа', 'ключей');
+  const rest = ', ' + (paused < count ? paused + ' ' : count > 1 ? 'все ' : '') + 'на паузе';
+  setState($('c-keys'), !count ? 'Нет ключей' : paused ? keys + rest : keys, count > paused);
+  $('gsub').textContent = !count ? 'Ключей пока нет' : keys + (paused ? rest : count > 1 ? ', все работают' : ', работает');
   $('chatsub').textContent = chatSub();
   renderHomeState();
 }
 function option(value, label, selected) {
   const o = document.createElement('option'); o.value = value; o.textContent = label; o.selected = selected; return o;
 }
+// The same buttons stay (and keep the keyboard's focus); only the choice moves.
 function segButtons(el, items, current, onpick) {
-  el.replaceChildren(...items.map(([value, label]) => {
-    const b = document.createElement('button'); b.type = 'button'; b.textContent = label;
-    b.classList.toggle('on', value === current);
-    b.setAttribute('aria-pressed', String(value === current));
-    b.onclick = () => { onpick(value); dirty(); renderSettings(); };
-    return b;
-  }));
+  const sig = JSON.stringify(items);
+  if (el.dataset.sig !== sig) {
+    el.dataset.sig = sig;
+    el.querySelectorAll('button').forEach(b => b.remove());
+    el.append(...items.map(([, label]) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; return b; }));
+  }
+  const buttons = [...el.querySelectorAll('button')];
+  buttons.forEach((b, i) => { b.onclick = () => { onpick(items[i][0]); dirty(); renderSettings(); }; });
+  choose(el, b => items[buttons.indexOf(b)][0] === current);
 }
-function minutesLabel(m) { return m === 0 ? 'без лимита' : m < 60 ? m + ' мин' : m / 60 + ' ч'; }
+function minutesLabel(m) { return m === 0 ? 'Без лимита' : m < 60 ? m + ' мин' : m / 60 + ' ч'; }
 function renderSettings() {
   if (!gemini || !form) return;
   const c = gemini.choices, t = form.talk, a = form.ask;
@@ -961,7 +1127,7 @@ function renderSettings() {
   $('askon').setAttribute('aria-checked', String(!!a.on));
   $('acopy').setAttribute('aria-checked', String(!!a.copy));
   if (document.activeElement !== $('tname')) $('tname').value = name;
-  for (const b of $('tshe').children) { const on = (b.dataset.she === '1') === !!t.she; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
+  choose($('tshe'), b => (b.dataset.she === '1') === !!t.she);
   $('tvoice').replaceChildren(...c.voices.map(v => option(v.id, v.name + ' — ' + v.note, v.id === t.voice)));
   $('avoice').replaceChildren(option(c.alice, 'Алиса — её обычный голос', a.voice === c.alice),
     ...c.voices.map(v => option(v.id, v.name + ' — ' + v.note, v.id === a.voice)));
@@ -969,19 +1135,19 @@ function renderSettings() {
     const b = document.createElement('button'); b.type = 'button'; b.className = 'rc'; b.setAttribute('role', 'radio');
     b.setAttribute('aria-checked', String(ch.id === t.character));
     const tb = document.createElement('b'); tb.textContent = t.she ? ch.she : ch.he;
-    const sm = document.createElement('small'); sm.textContent = ch.note;
+    const sm = document.createElement('small'); sm.textContent = cap(ch.note);
     b.append(tb, sm);
     b.onclick = () => { t.character = ch.id; dirty(); renderSettings(); };
     return b;
   }));
-  segButtons($('tage'), [[0, 'выкл'], ...c.ages.map(n => [n, String(n)])], t.child_age, v => { t.child_age = v; });
+  segButtons($('tage'), [[0, 'Выкл'], ...c.ages.map(n => [n, String(n)])], t.child_age, v => { t.child_age = v; });
   segButtons($('tmin'), c.minutes.map(m => [m, minutesLabel(m)]), t.minutes, v => { t.minutes = v; });
   if (document.activeElement !== $('trules')) $('trules').value = t.rules || '';
   $('trules').maxLength = c.max_rules;
   $('tcount').textContent = ($('trules').value.length) + ' / ' + c.max_rules;
   const saved = gemini.talk;
   $('talktitle').textContent = 'Разговор с ' + saved.with;
-  $('talkhint').textContent = '«Алиса, позови ' + saved.called + '» — и дальше можно говорить без «Алиса»: после каждого ответа колонка слушает сама.';
+  $('talkhint').textContent = 'Скажи «Алиса, позови ' + saved.called + '» и просто говори.';
   $('tprompt').textContent = 'Что знает ' + saved.name;
   $('tprompttext').textContent = saved.prompt;
   $('greset').hidden = !formDirty;
@@ -1031,7 +1197,7 @@ function renderKeys(r) {
     const c = checks[k.mask];
     const st = document.createElement('span');
     st.className = 'state ' + (c ? (c.ok ? 'ok' : 'bad') : k.state === 'ok' ? 'ok' : 'bad');
-    st.textContent = c ? c.text : k.text;
+    st.textContent = cap(c ? c.text : k.text);
     const del = document.createElement('button');
     del.type = 'button'; del.className = 'icon sm keydel'; del.title = 'Удалить ключ ' + k.mask; del.setAttribute('aria-label', del.title);
     del.innerHTML = '<svg class="ic"><use href="#i-trash"/></svg>';
@@ -1045,7 +1211,7 @@ function renderKeys(r) {
     };
     li.append(m, st, del);
     return li;
-  }) : [Object.assign(document.createElement('li'), { className: 'empty', textContent: 'Ключей нет — добавь первый ниже.' })]));
+  }) : [Object.assign(document.createElement('li'), { className: 'empty', textContent: 'Ключей пока нет, добавь первый ниже.' })]));
   $('keycheck').disabled = !r.keys.length;
 }
 async function loadKeys() {
@@ -1090,12 +1256,10 @@ let chatSig = '';
 const CHAT_EMPTY = $('chatempty');
 function chatSub() {
   const speak = $('chatspeak').getAttribute('aria-checked') === 'true';
-  return speak ? 'ответит голосом колонки' + (chatVoice ? ' · ' + chatVoice : '') : 'ответит здесь, колонка промолчит';
+  return speak ? 'Ответит вслух' : 'Ответит здесь, колонка промолчит';
 }
-let chatVoice = '';
 function hhmm(at) { const d = new Date(at * 1000); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
 function renderChat(r, pending) {
-  chatVoice = r.voice || chatVoice;
   $('chatsub').textContent = chatSub();
   const lines = r.lines || [];
   const sig = JSON.stringify(lines) + '|' + (pending || '');
@@ -1106,8 +1270,7 @@ function renderChat(r, pending) {
   for (const l of lines) {
     const m = document.createElement('div'); m.className = 'm ' + l.who; m.textContent = l.text;
     const sm = document.createElement('small');
-    const took = l.ms ? (l.ms / 1000).toFixed(1).replace('.', ',') + ' с · ' : '';
-    sm.textContent = l.who === 'me' ? hhmm(l.at) : (l.voiced ? 'голосом колонки · ' : '') + took + hhmm(l.at);
+    sm.textContent = hhmm(l.at) + (l.voiced ? ' · вслух' : '');
     m.append(sm); els.push(m);
   }
   if (pending) {
@@ -1156,8 +1319,7 @@ function svgEl(tag, attrs, text) {
   if (text !== undefined) el.textContent = text;
   return el;
 }
-function hhmm(at) { const d = new Date(at * 1000); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
-const minus = v => String(v).replace('-', '−');
+const minus = v => String(v).replace('-', '−').replace('.', ',');
 // The graphs, by the card they are drawn in: what they show and how.
 const GRAPHS = [
   { id: 'g-cpu', key: 'cpu', key2: 'own', unit: '%', lo: 0, hi: 100, digits: 0 },
@@ -1174,7 +1336,7 @@ function drawChart(svg, points, g) {
   svg.removeAttribute('preserveAspectRatio');
   const vals = points.map(p => p[g.key]).filter(has);
   if (vals.length < 2) {
-    svg.replaceChildren(svgEl('text', { x: W / 2, y: H / 2, 'text-anchor': 'middle', class: 'none' }, vals.length ? 'мало точек — подожди минуту' : 'нет данных'));
+    svg.replaceChildren(svgEl('text', { x: W / 2, y: H / 2, 'text-anchor': 'middle', class: 'none' }, vals.length ? 'Мало точек, подожди минуту' : 'Нет данных'));
     return;
   }
   let lo = g.lo ?? Math.floor(Math.min(...vals) - g.pad), hi = g.hi ?? Math.ceil(Math.max(...vals) + g.pad);
@@ -1209,10 +1371,9 @@ function drawChart(svg, points, g) {
 function renderCharts(r) {
   chartData = r;
   const points = Array.isArray(r.points) ? r.points : [];
-  document.querySelectorAll('#rangeseg button').forEach(b => b.classList.toggle('on', Number(b.dataset.range) === chartRange));
   const note = $('chartsnote');
   note.hidden = points.length >= 3;
-  note.textContent = 'Точки только начали копиться: бот или панель запущены недавно.';
+  note.textContent = 'Точки только начали копиться: бот запущен недавно.';
   for (const g of GRAPHS) {
     const card = $(g.id), vals = points.map(p => p[g.key]).filter(has);
     if (g.key === 'temp') { card.hidden = !vals.length; if (card.hidden) continue; }
@@ -1223,14 +1384,14 @@ function renderCharts(r) {
     if (vals.length) {
       const f = v => minus(v.toFixed(g.digits));
       const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
-      mm.textContent = 'мин ' + f(Math.min(...vals)) + ' · сред ' + f(avg) + ' · макс ' + f(Math.max(...vals));
+      mm.textContent = 'Мин. ' + f(Math.min(...vals)) + ' · средн. ' + f(avg) + ' · макс. ' + f(Math.max(...vals));
     } else mm.textContent = '';
-    if (g.key === 'mem') card.querySelector('.chsub').textContent = has(r.mem_total) ? 'занято из ' + r.mem_total + ' МБ' : 'занято';
     drawChart(card.querySelector('.chart'), points, g);
   }
 }
 async function loadCharts() {
   chartsAt = Date.now();
+  choose($('rangeseg'), b => Number(b.dataset.range) === chartRange);
   const r = await api('/api/stats', { range: chartRange });
   if (r.error) { const note = $('chartsnote'); note.hidden = false; note.textContent = r.error; return; }
   if (view === 'charts') renderCharts(r);
@@ -1257,14 +1418,14 @@ function logText(x) {
   return frag;
 }
 function markLogControls() {
-  document.querySelectorAll('#logsrc button').forEach(b => b.classList.toggle('on', b.dataset.src === logSrc));
-  document.querySelectorAll('#logkind button').forEach(b => b.classList.toggle('on', (b.dataset.problems === '1') === logProblems));
+  choose($('logsrc'), b => b.dataset.src === logSrc);
+  choose($('logkind'), b => (b.dataset.problems === '1') === logProblems);
   $('logauto').setAttribute('aria-checked', String(logAuto));
 }
 function renderLogs(r, first) {
   const box = $('logbox');
   const lines = Array.isArray(r.lines) ? r.lines : [];
-  $('loginfo').textContent = (r.file || '') + (lines.length ? ' · строк: ' + lines.length + (r.total > lines.length ? ' из ' + r.total : '') : '');
+  $('loginfo').textContent = lines.length ? 'Строк: ' + lines.length + (r.total > lines.length ? ' из ' + r.total : '') : '';
   const sig = JSON.stringify([lines, r.empty || '']);
   if (sig === logSig) return;
   logSig = sig;
@@ -1363,18 +1524,17 @@ function agoText(at) {
 function renderUpdates(r) {
   upd = r;
   const b = r.bot || {}, s = r.soundiya || {}, job = r.job || {};
-  $('updsub').textContent = 'Релизы на GitHub' + (r.checked ? '; проверено ' + agoText(r.checked) : '');
-  $('ubotv').textContent = b.version || '–';
-  if (b.error) pill($('ubotpill'), 'не проверить', 'warn');
-  else if (b.newer) pill($('ubotpill'), 'Доступна ' + b.latest, 'acc');
+  $('updsub').textContent = r.checked ? 'Проверено ' + agoText(r.checked) : '';
+  $('ubotv').textContent = bare(b.version) || '–';
+  if (b.error) pill($('ubotpill'), 'Не проверить', 'warn');
+  else if (b.newer) pill($('ubotpill'), 'Доступна ' + bare(b.latest));
   else pill($('ubotpill'), 'Актуальная', 'ok');
   const notes = Array.isArray(b.notes) ? b.notes : [];
   $('ubotnotes').hidden = !(b.newer && notes.length);
-  $('ubotnotesh').textContent = 'Что нового в ' + (b.latest || '');
   $('ubotnotelist').replaceChildren(...notes.map(n => { const li = document.createElement('li'); li.textContent = n; return li; }));
   const go = $('ubotgo');
   go.hidden = !b.newer || restartTo !== null;
-  go.textContent = 'Обновить до ' + (b.latest || '');
+  go.textContent = 'Обновить';
   go.disabled = !b.can;
   if (restartTo === null) {
     if (b.error) show($('ubotmsg'), b.error, true);
@@ -1382,20 +1542,20 @@ function renderUpdates(r) {
     else show($('ubotmsg'), '');
   }
   if (okGitHub(b.url)) $('ubotgh').href = b.url;
-  $('usdyv').textContent = s.version || 'версия неизвестна';
-  if (s.error) pill($('usdypill'), 'не проверить', 'warn');
-  else if (s.newer) pill($('usdypill'), 'Доступна ' + s.tag, 'acc');
+  $('usdyv').textContent = bare(s.version) || 'Неизвестна';
+  if (s.error) pill($('usdypill'), 'Не проверить', 'warn');
+  else if (s.newer) pill($('usdypill'), 'Доступна ' + bare(s.tag));
   else pill($('usdypill'), 'Актуальная', 'ok');
   if (okGitHub(s.url)) $('usdygh').href = s.url;
   const sgo = $('usdygo');
   sgo.hidden = !s.newer || job.busy;
-  sgo.textContent = 'Поставить ' + (s.tag || '');
+  sgo.textContent = 'Обновить';
   const out = $('usdyout');
   if (job.busy) {
-    busy($('usdymsg'), 'Ставлю ' + job.tag + '… до 5 минут, музыка на это время встанет');
+    busy($('usdymsg'), 'Ставлю ' + bare(job.tag) + '… Это до 5 минут, музыка пока стоит');
     out.hidden = true;
   } else if (job.ok !== undefined) {
-    show($('usdymsg'), job.ok ? 'soundiya ' + job.tag + ': установлено' : 'soundiya ' + job.tag + ': не установлено', !job.ok);
+    show($('usdymsg'), job.ok ? 'Установлена ' + bare(job.tag) : 'Не установилась ' + bare(job.tag), !job.ok);
     out.hidden = !job.text; out.textContent = job.text || '';
   } else if (s.error) show($('usdymsg'), s.error, true);
   else if (s.newer && s.state === false) show($('usdymsg'), 'В этой версии нет STATE: карточка и очередь в боте работать не будут', true);
@@ -1413,7 +1573,7 @@ $('updcheck').addEventListener('click', async () => {
   b.disabled = true; busy($('updmsg'), 'Проверяю…');
   const ok = await loadUpdates(true);
   b.disabled = false;
-  if (ok) show($('updmsg'), 'Проверено');
+  if (ok) show($('updmsg'), '');
 });
 // The bot's update: it restarts, the page waits for the new version and reloads (its script may be new).
 async function waitRestart() {

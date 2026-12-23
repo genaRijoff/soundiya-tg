@@ -32,9 +32,9 @@ const PAGE: &str = include_str!("page/index.html");
 const STYLE: &str = include_str!("page/app.css");
 const SCRIPT: &str = include_str!("page/app.js");
 const MANIFEST: &str = include_str!("page/manifest.webmanifest");
-/// Manrope (SIL Open Font License 1.1, `page/fonts/OFL.txt`), as the Jarvis panel has it.
-const FONT_CYRILLIC: &[u8] = include_bytes!("page/fonts/manrope-cyrillic.woff2");
-const FONT_LATIN: &[u8] = include_bytes!("page/fonts/manrope-latin.woff2");
+/// Inter (SIL Open Font License 1.1, `page/fonts/OFL.txt`), for the devices without Apple's font.
+const FONT_CYRILLIC: &[u8] = include_bytes!("page/fonts/inter-cyrillic.woff2");
+const FONT_LATIN: &[u8] = include_bytes!("page/fonts/inter-latin.woff2");
 
 /// Browsers served at once; more wait for a free slot.
 const CONNECTIONS: usize = 16;
@@ -302,10 +302,10 @@ async fn route(bot: &Arc<Bot>, request: &http::Request, body: &[u8], peer: IpAdd
             MANIFEST.as_bytes(),
             "",
         ),
-        ("GET", "/manrope-cyrillic.woff2") => {
+        ("GET", "/inter-cyrillic.woff2") => {
             http::response("200 OK", "font/woff2", FONT_CYRILLIC, "")
         }
-        ("GET", "/manrope-latin.woff2") => http::response("200 OK", "font/woff2", FONT_LATIN, ""),
+        ("GET", "/inter-latin.woff2") => http::response("200 OK", "font/woff2", FONT_LATIN, ""),
         ("GET", "/api/me") => json(
             "200 OK",
             &serde_json::json!({ "signed_in": signed_in }).to_string(),
@@ -1325,6 +1325,26 @@ fn shuffle<T>(items: &mut [T]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A name the script asks for and the page lacks stops the whole panel in the browser.
+    #[test]
+    fn what_the_script_asks_for_is_on_the_page() {
+        let mut ids = 0;
+        for call in ["$('", "ring('"] {
+            for part in SCRIPT.split(call).skip(1) {
+                let id = part.split('\'').next().unwrap();
+                if id.ends_with('-') {
+                    continue; // "page-" and the view's name
+                }
+                assert!(PAGE.contains(&format!("id=\"{id}\"")), "no #{id}");
+                ids += 1;
+            }
+        }
+        assert!(ids > 100, "{ids}");
+        for file in ["/inter-cyrillic.woff2", "/inter-latin.woff2"] {
+            assert!(STYLE.contains(file), "{file}");
+        }
+    }
 
     #[test]
     fn key_actions_are_only_the_three() {
