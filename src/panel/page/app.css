@@ -194,6 +194,8 @@ input::placeholder, textarea::placeholder { color: var(--hint); opacity: 1; }
 .page.part > :not(.ph, .ktabs) { animation: enter .45s var(--ease); }
 @keyframes enter { from { opacity: 0; transform: translateY(8px); } }
 @keyframes fade { from { opacity: 0; } }
+@keyframes deeper { from { opacity: 0; transform: translateX(28px); } }
+@keyframes back { from { opacity: 0; transform: translateX(-28px); } }
 /* A heading and one line under it: the same height on every page, so nothing below it jumps. */
 .ph { margin-bottom: 20px; }
 .sub { display: flex; align-items: center; gap: 8px; height: 20px; margin: 4px 0 0; font-size: 15px; line-height: 20px; color: var(--fg2); min-width: 0; }
@@ -480,7 +482,8 @@ textarea { width: 100%; min-height: 110px; resize: vertical; border-radius: 14px
 .keyadd input { flex: 1; font-family: var(--mono); font-size: 14px; letter-spacing: 0; }
 .keyadd .btn { height: 44px; }
 
-/* ---------- «Колонка»: its parts are tabs ---------- */
+/* ---------- «Колонка»: its parts are tabs; on a phone a list, and each part a page of its own ---------- */
+.klist, .back, .narrow { display: none; }
 .ktabs { position: relative; display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 16px; }
 .ktabs a { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 16px; border-radius: 999px; white-space: nowrap;
   background: var(--fill); color: var(--fg); font-size: 14.5px; font-weight: 600; transition: background-color .2s, color .2s; }
@@ -536,7 +539,7 @@ textarea { width: 100%; min-height: 110px; resize: vertical; border-radius: 14px
 .legend span.b::before { background: var(--fg3); }
 
 /* Логи */
-.ltool { display: grid; gap: 10px; margin-bottom: 12px; }
+.ltool { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-bottom: 12px; }
 .lrow { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .lsearch { flex: 1 1 160px; display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px; min-width: 0; border-radius: 12px; background: var(--fill); color: var(--fg2); transition: box-shadow .2s; }
 .lsearch input { flex: 1; min-width: 0; border: 0; background: none; outline: none; font-size: 16px; color: var(--fg); }
@@ -655,8 +658,26 @@ textarea { width: 100%; min-height: 110px; resize: vertical; border-radius: 14px
   .mini { position: fixed; left: 10px; right: 10px; bottom: calc(var(--tabs) + 8px); margin: 0; width: auto; }
   .mini-open { touch-action: none; }
   .two, .cgrid, .ucards, .conns { grid-template-columns: minmax(0, 1fr); }
-  .ktabs { flex-wrap: nowrap; overflow-x: auto; margin: 0 -16px 16px; padding: 0 16px; scrollbar-width: none; }
-  .ktabs::-webkit-scrollbar { display: none; }
+  .ktabs, .wide { display: none; }
+  .narrow { display: inline; }
+  .klist { display: block; padding: 4px 18px; margin-bottom: 16px; }
+  .klist a { display: flex; align-items: center; gap: 12px; min-height: 52px; border-top: .5px solid var(--line); transition: opacity .2s; }
+  .klist a:first-child { border-top: 0; }
+  .klist a:active, .back:active { opacity: .55; transition-duration: .05s; }
+  .klist .badge { width: 32px; height: 32px; border-radius: 10px; }
+  .klist .badge .ic { width: 18px; height: 18px; }
+  .klist b { font-size: 16px; font-weight: 500; }
+  .k-v { flex: 1; min-width: 0; text-align: right; color: var(--fg2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .klist a > .ic { width: 16px; height: 16px; color: var(--hint); }
+  .back { display: inline-flex; align-items: center; gap: 2px; position: relative; height: 32px; margin: -8px 0 4px -7px; font-size: 16px; font-weight: 500; color: var(--ring-ink); transition: opacity .2s; }
+  .back .ic { width: 22px; height: 22px; }
+  /* A part has only its name; the status line comes when something is wrong with it. */
+  .back + .ph-t .sub:not(.off) { display: none; }
+  /* A part comes in from the right and the list comes back from the left. */
+  .view { overflow-x: clip; }
+  .page.part { animation: deeper .4s var(--ease); }
+  .page.part.up { animation-name: back; }
+  .page.part > :not(.ph, .ktabs) { animation: none; }
   .linkrow { padding: 0 18px; }
   .chart { height: 120px; }
   .lsearch { flex-basis: 100%; }
@@ -675,7 +696,7 @@ textarea { width: 100%; min-height: 110px; resize: vertical; border-radius: 14px
 }
 /* A finger needs 44 px: what looks smaller answers around itself too. */
 @media (pointer: coarse) {
-  .btn.sm::after, .icon.sm::after, .switch::after, .playall::after, .ktabs a::after, .chip::after, .seg:not(.genres) button::after { content: ""; position: absolute; inset: -6px 0; }
+  .btn.sm::after, .icon.sm::after, .switch::after, .playall::after, .ktabs a::after, .chip::after, .seg:not(.genres) button::after, .back::after { content: ""; position: absolute; inset: -6px 0; }
   .icon.sm::after, .playall::after { inset: -6px; }
   .switch::after { inset: -9px 0; }
   .switch.sm::after { inset: -11px -4px; }

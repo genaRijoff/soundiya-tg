@@ -42,6 +42,7 @@
     <symbol id="i-tg" viewBox="0 0 24 24"><path d="M21 4 3 11l6 2 2 6 3-4 5 4z"/><path d="M9 13l12-9"/></symbol>
     <symbol id="i-volume" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/></symbol>
     <symbol id="i-right" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></symbol>
     <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
     <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
     <symbol id="i-ask" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.7A8 8 0 1 1 21 12z"/></symbol>
@@ -350,6 +351,12 @@
         <a href="#logs" data-part="logs"><svg class="ic"><use href="#i-log"/></svg>Логи</a>
         <a href="#updates" data-part="updates"><svg class="ic"><use href="#i-upd"/></svg>Обновления</a>
       </nav>
+      <nav class="card klist" id="klist" aria-label="Разделы колонки">
+        <a href="#connections"><span class="badge"><svg class="ic"><use href="#i-plug"/></svg></span><b>Подключения</b><span class="k-v" id="k-conn"></span><svg class="ic"><use href="#i-right"/></svg></a>
+        <a href="#charts"><span class="badge"><svg class="ic"><use href="#i-chart"/></svg></span><b>Графики</b><span class="k-v" id="k-charts"></span><svg class="ic"><use href="#i-right"/></svg></a>
+        <a href="#logs"><span class="badge"><svg class="ic"><use href="#i-log"/></svg></span><b>Логи</b><span class="k-v"></span><svg class="ic"><use href="#i-right"/></svg></a>
+        <a href="#updates"><span class="badge"><svg class="ic"><use href="#i-upd"/></svg></span><b>Обновления</b><span class="k-v" id="k-upd"></span><svg class="ic"><use href="#i-right"/></svg></a>
+      </nav>
       <div class="two">
         <section class="card"><div class="card-h"><h2>Устройство</h2></div><dl class="about" id="device"></dl></section>
         <section class="card"><div class="card-h"><h2>Сейчас</h2></div><dl class="about" id="about"></dl></section>
@@ -363,7 +370,7 @@
     </section>
 
     <section class="page" id="page-connections">
-      <header class="ph"><div class="ph-t"><h1>Колонка</h1><p class="sub"><i class="dot" aria-hidden="true"></i><span class="line"></span></p></div></header>
+      <header class="ph"><a class="back" href="#station"><svg class="ic"><use href="#i-back"/></svg>Колонка</a><div class="ph-t"><h1><span class="wide">Колонка</span><span class="narrow">Подключения</span></h1><p class="sub"><i class="dot" aria-hidden="true"></i><span class="line"></span></p></div></header>
       <div class="conns">
         <section class="card conn">
           <div class="conn-h"><span class="badge"><svg class="ic"><use href="#i-cloud"/></svg></span><div class="conn-t"><b>SoundCloud</b><p>Лайки и плейлисты</p></div></div>
@@ -393,7 +400,7 @@
     </section>
 
     <section class="page" id="page-charts">
-      <header class="ph"><div class="ph-t"><h1>Колонка</h1><p class="sub"><i class="dot" aria-hidden="true"></i><span class="line"></span></p></div></header>
+      <header class="ph"><a class="back" href="#station"><svg class="ic"><use href="#i-back"/></svg>Колонка</a><div class="ph-t"><h1><span class="wide">Колонка</span><span class="narrow">Графики</span></h1><p class="sub"><i class="dot" aria-hidden="true"></i><span class="line"></span></p></div></header>
       <div class="tbar"><div class="seg" id="rangeseg" role="group" aria-label="Период"><button type="button" data-range="900">15 мин</button><button type="button" data-range="3600">1 ч</button><button type="button" data-range="21600">6 ч</button><button type="button" data-range="86400">24 ч</button></div></div>
       <p class="note top2" id="chartsnote" hidden></p>
       <div class="cgrid">
@@ -423,7 +430,7 @@
     </section>
 
     <section class="page" id="page-logs">
-      <header class="ph"><div class="ph-t"><h1>Колонка</h1><p class="sub"><i class="dot" aria-hidden="true"></i><span class="line"></span></p></div></header>
+      <header class="ph"><a class="back" href="#station"><svg class="ic"><use href="#i-back"/></svg>Колонка</a><div class="ph-t"><h1><span class="wide">Колонка</span><span class="narrow">Логи</span></h1><p class="sub"><i class="dot" aria-hidden="true"></i><span class="line"></span></p></div></header>
       <section class="card">
         <div class="ltool">
           <div class="lrow">
@@ -446,7 +453,7 @@
     </section>
 
     <section class="page" id="page-updates">
-      <header class="ph"><div class="ph-t"><h1>Колонка</h1><p class="sub"><i class="dot" aria-hidden="true"></i><span class="line"></span></p></div></header>
+      <header class="ph"><a class="back" href="#station"><svg class="ic"><use href="#i-back"/></svg>Колонка</a><div class="ph-t"><h1><span class="wide">Колонка</span><span class="narrow">Обновления</span></h1><p class="sub"><i class="dot" aria-hidden="true"></i><span class="line"></span></p></div></header>
       <div class="tbar"><button class="btn sm" type="button" id="updcheck"><svg class="ic"><use href="#i-upd"/></svg>Проверить</button><span class="foot" id="updsub"></span></div>
       <div class="msg top" id="updmsg"></div>
       <div class="ucards">

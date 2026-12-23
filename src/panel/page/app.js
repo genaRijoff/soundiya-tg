@@ -17,7 +17,7 @@ const SHOWN = 5;          // rows of a list before «Показать все»
 const RECENT = 6;         // searches kept per source
 const SOURCES = { soundcloud: 'SoundCloud', youtube: 'YouTube' };
 const VIEWS = ['home', 'player', 'assistant', 'station', 'connections', 'charts', 'logs', 'updates'];
-// «Колонка»'s parts: one item in the menu, tabs at the top of the page.
+// «Колонка»'s parts: one item in the menu; tabs at the top of the page, on a phone a list on the first of them.
 const STATION = ['station', 'connections', 'charts', 'logs', 'updates'];
 // Parts of the assistant's page that links on other pages point at: the card it scrolls to.
 const PARTS = { talk: 'talkcard', ask: 'askcard', keys: 'keyscard' };
@@ -197,14 +197,18 @@ function go(name) {
   document.querySelectorAll('[data-tab]').forEach(a => mark(a, a.dataset.tab.split(' ').includes(view)));
   // Between «Колонка»'s parts the heading and the tabs stay as they are; only what is under them changes.
   const within = section === 'station' && STATION.includes(from);
-  document.querySelectorAll('.page').forEach(p => { p.classList.toggle('on', p.id === 'page-' + view); p.classList.toggle('part', within); });
+  document.querySelectorAll('.page').forEach(p => {
+    p.classList.toggle('on', p.id === 'page-' + view);
+    p.classList.toggle('part', within);
+    p.classList.toggle('up', within && view === 'station');
+  });
   if (section === 'station') placeTabs();
   closeSheet();
   renderMini();
   refreshStation();
   if (view === 'home') { loadSettings(); loadChat(); }
   if (view === 'station') loadZone();
-  if (view === 'connections') { refreshYouTube(); loadSettings(); }
+  if (view === 'station' || view === 'connections') { refreshYouTube(); loadSettings(); }
   if (view === 'assistant') { loadSettings(); loadKeys(); }
   if (view === 'charts') loadCharts();
   if (view === 'logs') { logSig = ''; loadLogs(true); }
@@ -212,21 +216,39 @@ function go(name) {
   if (part && name !== 'talk') requestAnimationFrame(() => $(part).scrollIntoView({ block: 'start' }));
   else window.scrollTo({ top: 0 });
 }
-// «Колонка»'s tabs go under the open part's heading; on a phone the open one is scrolled into sight.
+// «Колонка»'s tabs go under the open part's heading.
 function placeTabs() {
-  const bar = $('ktabs'), was = bar.scrollLeft;
+  const bar = $('ktabs');
   $('page-' + view).querySelector('.ph').after(bar);
-  bar.scrollLeft = was;
-  let open = null;
   bar.querySelectorAll('a').forEach(a => {
     const on = a.dataset.part === view;
     a.classList.toggle('on', on);
-    if (on) { a.setAttribute('aria-current', 'page'); open = a; } else a.removeAttribute('aria-current');
+    if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
   slide(bar);
-  if (open) bar.scrollTo({ left: open.offsetLeft - (bar.clientWidth - open.offsetWidth) / 2, behavior: CALM.matches ? 'auto' : 'smooth' });
 }
 window.addEventListener('hashchange', () => go(location.hash.slice(1)));
+// On a phone a part opens from the list, and «‹ Колонка» goes back to it by the same step as the
+// phone's own back button: the two don't pile pages up in the history.
+document.querySelectorAll('#klist a, .linkrow').forEach(a => a.addEventListener('click', e => {
+  if (!PHONE.matches || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  e.preventDefault();
+  history.pushState({ list: true }, '', a.getAttribute('href'));
+  go(location.hash.slice(1));
+}));
+document.querySelectorAll('.back').forEach(a => a.addEventListener('click', e => {
+  if (!history.state || !history.state.list) return;
+  e.preventDefault();
+  history.back();
+}));
+// The list: in a word, what is behind each. The connections as their own page shows them.
+function renderParts() {
+  const all = ['c-sc', 'c-yt', 'c-keys', 'c-bot'].map($), ok = all.filter(c => c.classList.contains('ok')).length;
+  $('k-conn').textContent = all.some(c => c.textContent === '–') ? '' : ok === all.length ? 'Всё работает' : ok + ' из ' + all.length;
+  $('k-charts').textContent = station && has(station.cpu) ? 'Процессор ' + station.cpu + ' %' : '';
+  const newer = upd && ((upd.bot || {}).newer || (upd.soundiya || {}).newer);
+  $('k-upd').textContent = newer ? 'Есть новая' : station ? bare(station.bot) : '';
+}
 
 // ---- the whole player as a sheet over the page (on a phone) ----
 // It comes out of the mini player and goes back into it. A finger moves it one to one; let go,
@@ -380,6 +402,7 @@ function renderPlayer(s) {
   if (signedIn !== s.signed_in) { signedIn = s.signed_in; renderForYou(); loadMine(); }
   setState($('c-sc'), s.signed_in ? 'Вход выполнен' : 'Без входа', s.signed_in ? true : null);
   $('c-schow').hidden = !!s.signed_in;
+  renderParts();
   renderAbout(s);
   renderYtForYou();
   online(true);
@@ -444,7 +467,7 @@ function online(ok) {
 }
 function renderStatus() {
   const up = station && has(station.uptime) ? ' · работает ' + uptimeText(station.uptime) : '';
-  document.querySelectorAll('.sub .dot').forEach(d => d.classList.toggle('off', !reachable));
+  document.querySelectorAll('.sub, .sub .dot').forEach(e => e.classList.toggle('off', !reachable));
   document.querySelectorAll('.sub .line').forEach(l => { l.textContent = reachable ? 'На связи' + up : 'Нет связи с колонкой'; });
 }
 
@@ -668,11 +691,12 @@ function renderStation(s) {
   $('ver').textContent = s.bot ? 'v' + s.bot : '';
   setState($('c-bot'), 'Работает', true);
   facts($('device'), [
-    ['Модель', 'Яндекс Станция Мини'],
+    ['Модель', 'Станция Мини'],
     ['Бот', bare(s.bot) || '–'],
     ['soundiya', bare(s.soundiya) || '–'],
     ['Без перезапуска', has(s.uptime) ? uptimeText(s.uptime) : '–'],
   ]);
+  renderParts();
   renderStatus();
   renderHomeState();
 }
@@ -1038,6 +1062,7 @@ async function refreshYouTube() {
 function renderYouTube(r) {
   if (r.error) {
     setState($('c-yt'), cap(r.error), false); $('ytlogin').hidden = true; $('ytcode').hidden = true;
+    renderParts();
     return;
   }
   const was = yt && yt.signed_in;
@@ -1046,6 +1071,7 @@ function renderYouTube(r) {
   renderYtForYou();
   const who = r.name ? ' · ' + r.name : '';
   setState($('c-yt'), r.signed_in ? 'Вход выполнен' + who : r.code ? 'Жду код…' : 'Без входа', r.signed_in ? true : null);
+  renderParts();
   $('ytlogin').hidden = false;
   $('ytlogin').textContent = r.signed_in ? 'Выйти' : r.code ? 'Новый код' : 'Войти';
   const waiting = !r.signed_in && !!r.code;
@@ -1102,6 +1128,7 @@ function applySettings(r) {
   $('gsub').textContent = !count ? 'Ключей пока нет' : keys + (paused ? rest : count > 1 ? ', все работают' : ', работает');
   $('chatsub').textContent = chatSub();
   renderHomeState();
+  renderParts();
 }
 function option(value, label, selected) {
   const o = document.createElement('option'); o.value = value; o.textContent = label; o.selected = selected; return o;
