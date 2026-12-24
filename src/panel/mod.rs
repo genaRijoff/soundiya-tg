@@ -904,6 +904,8 @@ fn yandex_problem(error: &str) -> String {
         "нужен вход в Яндекс: «Подключения» → Яндекс Музыка → «Войти»".to_owned()
     } else if error.starts_with("Yandex Music gives only a preview") {
         "Яндекс даёт только отрывок: у аккаунта нет подписки Плюс".to_owned()
+    } else if error.starts_with("Yandex Music: HTTP 451") {
+        "Яндекс Музыка не работает в стране, откуда колонка выходит в сеть".to_owned()
     } else if error == "the code expired" {
         "код больше не действует, запроси новый".to_owned()
     } else {
@@ -1743,7 +1745,11 @@ mod tests {
                 "нет подписки Плюс",
             ),
             ("unknown command", "обнови её"),
-            ("Yandex Music: HTTP 451 x", "Yandex Music: HTTP 451 x"),
+            (
+                "Yandex Music: HTTP 451 Unavailable For Legal Reasons",
+                "не работает в стране",
+            ),
+            ("Yandex Music: HTTP 500 x", "Yandex Music: HTTP 500 x"),
             ("", ""),
         ] {
             assert!(yandex_problem(said).contains(told), "{said}");
