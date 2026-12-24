@@ -177,7 +177,8 @@ input::placeholder, textarea::placeholder { color: var(--hint); opacity: 1; }
 .side .brand .ver { flex-basis: 100%; margin-left: 24px; }
 .app { display: grid; grid-template-columns: 252px minmax(0, 1fr); grid-template-rows: 1fr auto; min-height: 100vh; }
 .side { grid-row: span 2; background: var(--side); -webkit-backdrop-filter: blur(32px) saturate(1.7); backdrop-filter: blur(32px) saturate(1.7);
-  border-right: .5px solid var(--line); padding: 26px 14px 20px; display: flex; flex-direction: column; position: sticky; top: 0; height: 100vh; }
+  border-right: .5px solid var(--line); padding: 26px 14px 20px; display: flex; flex-direction: column; position: sticky; top: 0; height: 100vh; overflow-y: auto; scrollbar-width: none; }
+.side > :not(.spacer) { flex: none; }
 .side .brand { padding: 0 12px; margin-bottom: 20px; }
 .nav { display: grid; gap: 2px; }
 .nav a, .navbtn { display: flex; align-items: center; gap: 12px; height: 42px; padding: 0 12px; border-radius: 13px; color: var(--fg2); background: none; border: 0;
@@ -428,7 +429,9 @@ input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border-radius: 
 /* An artist's songs, in the queue's place. */
 .who { display: flex; flex-direction: column; border-top: .5px solid var(--line); padding-top: 10px; min-width: 0; }
 .who-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 36px; margin-bottom: 4px; }
-.who-h h3 { margin: 0; min-width: 0; font-size: 15px; line-height: 20px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.who-h h3 { display: flex; margin: 0; min-width: 0; font-size: 15px; line-height: 20px; font-weight: 600; white-space: nowrap; }
+#whoname { overflow: hidden; text-overflow: ellipsis; }
+#whocount { flex: none; white-space: pre; }
 .who-h .btn { flex: none; }
 .who .queue { border-top: 0; padding-top: 0; }
 
@@ -620,9 +623,8 @@ textarea { width: 100%; min-height: 110px; resize: vertical; border-radius: 14px
 .pinrow + .msg { margin-top: 10px; }
 .btn.sure { color: var(--bad); }
 
-/* ---------- the floating layer: the mini player on every page but the home one ---------- */
-.mini { position: sticky; bottom: 16px; z-index: 20; margin: 0 auto 16px; width: min(760px, calc(100% - 80px)); display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 6px;
-  padding: 8px 10px 10px; border-radius: 24px; background: var(--glass); -webkit-backdrop-filter: blur(32px) saturate(1.8); backdrop-filter: blur(32px) saturate(1.8); box-shadow: var(--float); grid-column: 2; }
+/* ---------- the mini player: a card in the menu; on a phone it floats over the page (below) ---------- */
+.mini { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px 4px; margin: 12px 0 10px; padding: 12px; border-radius: 18px; background: var(--fill); }
 .mini-open { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 44px; border: 0; background: none; padding: 0; text-align: left; }
 .mini-cover { position: relative; width: 44px; height: 44px; border-radius: 12px; overflow: hidden; background: var(--fill); display: grid; place-items: center; flex: none; }
 .mini-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
@@ -630,9 +632,15 @@ textarea { width: 100%; min-height: 110px; resize: vertical; border-radius: 14px
 .mini-t b, .mini-t small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mini-t b { font-size: 14px; line-height: 19px; }
 .mini-t small { color: var(--fg2); font-size: 13px; line-height: 18px; letter-spacing: 0; }
-.mini-bar { grid-column: 1 / -1; height: 3px; margin: 0 4px; border-radius: 2px; background: var(--track); overflow: hidden; }
+.mini-bar { height: 3px; margin: 0 6px 0 2px; border-radius: 2px; background: var(--track); overflow: hidden; }
 .mini-bar i { display: block; height: 100%; width: 0; background: var(--ring); }
 .mini-ring { display: none; }
+
+@media (min-width: 861px) {
+  .mini-open { grid-column: 1 / -1; }
+  .mini-bar { order: 1; }
+  .mini > .play, .mini > .icon { order: 2; width: 38px; height: 38px; }
+}
 
 /* On a computer Home and the player fit a laptop's window whole: Home is as high as the window,
    the covers take what the rest leaves of it (508px and 466px here are that rest). */
@@ -746,14 +754,18 @@ textarea { width: 100%; min-height: 110px; resize: vertical; border-radius: 14px
   .app.sheet .np-actions .chip { flex: 1 1 0; font-size: 14px; }
   .app.sheet .np-actions .chip .ic { display: block; }
   .app.sheet #qcount { display: none; }
-  /* "Очередь" in the opened player: the cover shrinks beside the title and the list takes its
-     place, under the buttons. */
+  /* "Очередь" in the opened player: the cover shrinks beside the title and the list takes all
+     the rest of the screen, down to its edge. */
+  .app.sheet .np.qopen { display: flex; flex-direction: column; padding-bottom: 0; }
+  .app.sheet .np.qopen > * { flex: none; }
   .app.sheet .np.qopen .np-top { flex-direction: row; align-items: center; gap: 14px; }
   .app.sheet .np.qopen .disc { width: 72px; margin: 0; --pad: 5px; }
   .app.sheet .np.qopen .ring circle { stroke-width: 4; }
   .app.sheet .np.qopen .np-info { flex: 1; }
-  .app.sheet .np.qopen .queue { max-height: none; height: calc(100vh - 430px); height: calc(100svh - 430px); min-height: 160px; }
-  .app.sheet .np.qopen .who .queue { height: calc(100vh - 482px); height: calc(100svh - 482px); min-height: 110px; }
+  .app.sheet .np.qopen .queue, .app.sheet .np.qopen .who { flex: 1 0 0; min-height: 160px; max-height: none; }
+  .app.sheet .np.qopen .who .queue { min-height: 110px; }
+  .app.sheet .np.qopen .queue { padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+  .app.sheet .np.qopen #actmsg { margin-bottom: calc(16px + env(safe-area-inset-bottom)); }
   .app.sheet .np.qopen .likebtn { top: 22px; }
   .app.sheet .np.qopen .has-like .np-artist { max-width: calc(100% + var(--hearts)); margin-right: calc(0px - var(--hearts)); }
   .shelf { grid-auto-columns: 132px; }
@@ -773,7 +785,8 @@ textarea { width: 100%; min-height: 110px; resize: vertical; border-radius: 14px
   .tabs a.on .ic { color: var(--ring-ink); }
   /* Every part has its own place, so the whole can fold into a circle (.small, set by app.js while
      the page scrolls down) and open again from wherever it is. The circle stands inside the cards. */
-  .mini { --in: max(22px, env(safe-area-inset-right)); position: fixed; left: 10px; right: 10px; bottom: calc(var(--tabs) + 8px); display: block; height: 71px; margin: 0; padding: 0; width: auto; overflow: hidden;
+  .mini { --in: max(22px, env(safe-area-inset-right)); position: fixed; z-index: 20; left: 10px; right: 10px; bottom: calc(var(--tabs) + 8px); display: block; height: 71px; margin: 0; padding: 0; overflow: hidden;
+    border-radius: 24px; background: var(--glass); -webkit-backdrop-filter: blur(32px) saturate(1.8); backdrop-filter: blur(32px) saturate(1.8); box-shadow: var(--float);
     transition: left .4s var(--ease), right .4s var(--ease), height .4s var(--ease), border-radius .4s var(--ease); }
   .mini > * { position: absolute; }
   .mini-open { left: 10px; right: 110px; top: 8px; touch-action: none; transition: left .4s var(--ease), top .4s var(--ease), padding .4s var(--ease); }

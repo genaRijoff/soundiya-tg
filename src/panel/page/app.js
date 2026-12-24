@@ -422,17 +422,23 @@ function renderHomePlayer(t, s, idle, art) {
   $('naveq').hidden = idle || s.state !== 'playing';
 }
 
-// The mini player: on a phone everywhere but under the settings' save bar (a tap opens the
-// whole player); on a computer on the pages without a player card.
+// The mini player: on a phone it floats over every page but the settings with their save bar (a tap
+// opens the whole player); on a computer it is a card in the menu, on the pages without a player.
+function placeMini() {
+  if (PHONE.matches) document.querySelector('.tabs').before($('mini'));
+  else document.querySelector('.side .spacer').after($('mini'));
+}
+placeMini();
+PHONE.addEventListener('change', placeMini);
 function renderMini() {
   const t = current();
   const playing = !!t && !!player && player.state !== 'idle';
-  const show = playing && !sheetOpen && !FORMS.includes(view) && (PHONE.matches || !['home', 'player'].includes(view));
+  const show = playing && !sheetOpen && !(PHONE.matches ? FORMS : ['home', 'player']).includes(view);
   $('mini').hidden = !show;
   $('app').classList.toggle('withmini', show);
   if (!show) return;
   $('minititle').textContent = t.title;
-  $('miniartist').textContent = t.artist + ' · ' + (t.source === 'yandex' ? 'Яндекс' : SOURCES[t.source] || SOURCES.soundcloud) + (player.state === 'paused' ? ' · пауза' : '');
+  $('miniartist').textContent = !PHONE.matches ? t.artist : t.artist + ' · ' + (t.source === 'yandex' ? 'Яндекс' : SOURCES[t.source] || SOURCES.soundcloud) + (player.state === 'paused' ? ' · пауза' : '');
   setCover($('minicover'), okArt(t.art) ? t.art : '');
 }
 
@@ -712,14 +718,14 @@ async function openWho(a) {
   if (whoOpen && whoOpen.key === a.key) { below(''); return; }
   whoOpen = a; whoTracks = [];
   below('whopop');
-  $('whoname').textContent = a.name; $('whoall').hidden = true; $('wholist').replaceChildren();
+  $('whoname').textContent = a.name; $('whocount').textContent = ''; $('whoall').hidden = true; $('wholist').replaceChildren();
   busy($('whomsg'), 'Открываю…');
   const r = await list(a.ask);
   if (whoOpen !== a) return;
   if (r.error || !r.length) { show($('whomsg'), r.error ? cap(r.error) : 'Песен не нашлось', true); return; }
   show($('whomsg'), '');
   whoTracks = r;
-  $('whoname').textContent = a.name + ' · ' + r.length;
+  $('whocount').textContent = ' · ' + r.length;
   $('wholist').replaceChildren(...r.map((t, i) => trackItem(t, mmss(t.duration), () => SEARCH[a.src].play(r, i, $('whomsg')))));
   $('whobody').scrollTop = 0;
   $('whoall').hidden = false;
