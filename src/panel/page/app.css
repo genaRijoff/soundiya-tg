@@ -358,18 +358,28 @@ input::placeholder, textarea::placeholder { color: var(--hint); opacity: 1; }
 .np .ring circle { stroke-width: 1.4; }
 .np-info { position: relative; min-width: 0; display: grid; gap: 2px; }
 .np-now { display: flex; align-items: center; gap: 8px; height: 18px; font-size: 13px; line-height: 18px; font-weight: 600; letter-spacing: 0; color: var(--fg2); min-width: 0; }
+#source { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .np-st { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .np-st:not(:empty)::before { content: "· "; }
 .np-title { font-size: 22px; line-height: 27px; font-weight: 650; letter-spacing: -.024em; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
 .np-artist { font-size: 17px; line-height: 22px; letter-spacing: -.017em; color: var(--fg2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .np[data-state="idle"] .np-now { visibility: hidden; }
 /* The heart, right of the title: filled when the track is among the likes. */
-.np-info.has-like { padding-right: 48px; }
+/* Whose the track is, to open the songs: the names are buttons, an arrow after them. */
+.np-artist.lnk { display: flex; align-items: center; justify-self: start; min-width: 0; max-width: 100%; overflow: visible; color: var(--fg); cursor: pointer; }
+.np-artist.lnk > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.np-artist.lnk > span { flex: 0 1 auto; color: var(--fg2); cursor: default; }
+.np-artist.lnk > .sep { flex: none; }
+.np-artist.lnk::after { content: ""; flex: none; width: 6px; height: 6px; margin: 0 4px 0 6px; border: solid var(--fg2); border-width: 1.6px 1.6px 0 0; transform: rotate(45deg); transition: transform .2s; }
+.np-artist.lnk.open::after { transform: translateY(-2px) rotate(135deg); }
+.whob { flex: 0 1 auto; margin: -11px 0; padding: 11px 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-align: left; cursor: pointer; }
+.whob:hover, .whob[aria-expanded="true"] { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.np-info.has-like { --hearts: 48px; padding-right: var(--hearts); }
 .likebtn { position: absolute; right: -8px; top: 50%; transform: translateY(-50%); width: 44px; height: 44px; border: 0; border-radius: 50%;
   background: none; color: var(--fg2); display: grid; place-items: center; transition: color .2s, transform .45s var(--ease); }
 .likebtn .ic { width: 26px; height: 26px; }
 /* «Не нравится», left of the heart. */
-.np-info.has-two { padding-right: 92px; }
+.np-info.has-two { --hearts: 92px; }
 .likebtn.dis { right: 36px; }
 .likebtn:disabled { opacity: .4; }
 .likebtn:hover { color: var(--fg); }
@@ -415,6 +425,12 @@ input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border-radius: 
 .chip span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .queue { border-top: .5px solid var(--line); padding-top: 8px; max-height: 340px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--fill2) transparent; }
 .np-sheet { display: none; }
+/* An artist's songs, in the queue's place. */
+.who { display: flex; flex-direction: column; border-top: .5px solid var(--line); padding-top: 10px; min-width: 0; }
+.who-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 36px; margin-bottom: 4px; }
+.who-h h3 { margin: 0; min-width: 0; font-size: 15px; line-height: 20px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.who-h .btn { flex: none; }
+.who .queue { border-top: 0; padding-top: 0; }
 
 /* Lists of tracks */
 .list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
@@ -662,7 +678,12 @@ textarea { width: 100%; min-height: 110px; resize: vertical; border-radius: 14px
   .np.qopen .ring circle { stroke-width: 3.6; }
   .np.qopen .np-info { flex: 1; }
   .np.qopen .np-title { font-size: 16px; line-height: 20px; }
-  .np.qopen .queue { flex: 0 1 auto; min-height: 120px; max-height: none; }
+  .np.qopen .np-artist { font-size: 15px; line-height: 20px; }
+  /* The hearts beside the source and the title: the names have the whole line. */
+  .np.qopen .likebtn { top: 20px; }
+  .np.qopen .has-like .np-artist { max-width: calc(100% + var(--hearts)); margin-right: calc(0px - var(--hearts)); }
+  .np.qopen .queue, .np.qopen .who { flex: 0 1 auto; min-height: 120px; max-height: none; }
+  .np.qopen .who { min-height: 160px; }
 }
 
 @media (max-width: 1100px) {
@@ -732,6 +753,9 @@ textarea { width: 100%; min-height: 110px; resize: vertical; border-radius: 14px
   .app.sheet .np.qopen .ring circle { stroke-width: 4; }
   .app.sheet .np.qopen .np-info { flex: 1; }
   .app.sheet .np.qopen .queue { max-height: none; height: calc(100vh - 430px); height: calc(100svh - 430px); min-height: 160px; }
+  .app.sheet .np.qopen .who .queue { height: calc(100vh - 482px); height: calc(100svh - 482px); min-height: 110px; }
+  .app.sheet .np.qopen .likebtn { top: 22px; }
+  .app.sheet .np.qopen .has-like .np-artist { max-width: calc(100% + var(--hearts)); margin-right: calc(0px - var(--hearts)); }
   .shelf { grid-auto-columns: 132px; }
   .sec { grid-template-columns: minmax(0, 1fr); gap: 10px; padding-top: 14px; }
   /* Ages and lengths as even cells, wide enough for a finger. */

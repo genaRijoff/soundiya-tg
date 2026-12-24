@@ -1,5 +1,5 @@
 //! The soundiya command socket: one line in, `OK ...` or `ERROR ...` back.
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{path::Path, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -31,7 +31,17 @@ pub struct State {
     /// «Моя волна» of Yandex Music plays; missing in builds before it.
     #[serde(default)]
     pub wave: bool,
+    /// Whose the current track of Yandex Music is; missing in builds before `YTCHANNEL`.
+    #[serde(default)]
+    pub artists: Vec<Artist>,
     pub queue: Vec<Entry>,
+}
+
+/// An artist of Yandex Music, as `YMLIST artist` takes it.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Artist {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]

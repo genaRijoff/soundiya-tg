@@ -556,6 +556,8 @@ impl Track {
 
 fn page_state(state: &crate::soundiya::State, liked: Option<bool>) -> String {
     let queue: Vec<Track> = state.queue.iter().map(Track::from_entry).collect();
+    let mut artists = state.artists.clone();
+    artists.retain(|a| yandex_id(&a.id));
     serde_json::json!({
         "liked": liked,
         "state": state.state,
@@ -566,6 +568,7 @@ fn page_state(state: &crate::soundiya::State, liked: Option<bool>) -> String {
         "volume": state.volume,
         "voice": state.voice,
         "wave": state.wave,
+        "artists": artists,
         "signed_in": state.signed_in,
         "queue": queue,
     })
@@ -838,7 +841,7 @@ async fn youtube_state(bot: &Bot) -> Vec<u8> {
 
 fn youtube_problem(error: &str) -> String {
     if error == "unknown command" {
-        "эта версия soundiya не знает YouTube — обнови её в /updates".to_owned()
+        "эта версия soundiya этого ещё не умеет — обнови её в «Обновлениях»".to_owned()
     } else if error.starts_with("not signed in to YouTube") {
         "нужен вход в YouTube: «Подключения» → YouTube → «Войти»".to_owned()
     } else {
@@ -1373,6 +1376,10 @@ enum List {
     Ytplaylist {
         id: String,
     },
+    /// The channel a video is from.
+    Ytchannel {
+        video: String,
+    },
     Ymfind {
         q: String,
     },
@@ -1380,6 +1387,9 @@ enum List {
     Ymalbums,
     Ymartists,
     Ymplaylists,
+    Ymartist {
+        id: String,
+    },
 }
 
 async fn listing(bot: &Bot, list: List) -> Result<String, String> {
@@ -1413,7 +1423,11 @@ async fn listing(bot: &Bot, list: List) -> Result<String, String> {
         List::Ymalbums => ("YMALBUMS", String::new(), true),
         List::Ymartists => ("YMARTISTS", String::new(), true),
         List::Ymplaylists => ("YMPLAYLISTS", String::new(), true),
-        List::Ytmix { .. } | List::Ytplaylist { .. } => return Err("нет такого списка".into()),
+        List::Ymartist { id } => ("YMLIST", Shelf::Artist.argument(&id)?, true),
+        List::Ytchannel { video } if video_id(&video) => ("YTCHANNEL", video, true),
+        List::Ytmix { .. } | List::Ytplaylist { .. } | List::Ytchannel { .. } => {
+            return Err("нет такого списка".into());
+        }
     };
     let key = format!("{name} {argument}");
     if cached
@@ -1800,6 +1814,13 @@ mod tests {
             assert!(serde_json::from_str::<Cmd>(ok).is_ok(), "{ok}");
         }
         assert!(serde_json::from_str::<Cmd>(r#"{"do":"ymopen","of":"station","id":"9"}"#).is_err());
+        // An artist's songs: by the id of Yandex Music, or by a video of the channel.
+        for list in [
+            r#"{"kind":"ymartist","id":"7"}"#,
+            r#"{"kind":"ytchannel","video":"dQw4w9WgXcQ"}"#,
+        ] {
+            assert!(serde_json::from_str::<List>(list).is_ok(), "{list}");
+        }
         for kind in ["ymliked", "ymalbums", "ymartists", "ymplaylists"] {
             assert!(
                 serde_json::from_str::<List>(&format!(r#"{{"kind":"{kind}"}}"#)).is_ok(),

@@ -377,7 +377,7 @@ function renderPlayer(s) {
   $('state').textContent = stateText(s);
   $('seek').querySelector('.bar').classList.toggle('busy', s.state === 'loading');
   $('title').textContent = t ? t.title : 'Ничего не играет';
-  $('artist').textContent = t ? t.artist : 'Включи что-нибудь или скажи Алисе';
+  renderArtist(s, t);
   const art = t && okArt(t.art) ? artSize(t.art, 't500x500') : '';
   setCover($('cover'), art);
   $('dur').textContent = mmss(t ? t.duration : 0);
@@ -643,10 +643,17 @@ $('sleepseg').addEventListener('click', e => {
   run($('actmsg'), '', { do: 'sleep', minutes }, minutes ? 'Колонка уснёт через ' + minutes + ' мин' : 'Таймер выключен');
 });
 
-// The queue opens under the player; in the phone's opened player, in the cover's place.
+// The queue or an artist's songs open under the player; in the phone's opened player, in the
+// cover's place.
+function below(id) {
+  $('qpop').hidden = id !== 'qpop'; $('whopop').hidden = id !== 'whopop';
+  $('qbtn').setAttribute('aria-expanded', String(id === 'qpop')); $('qbtn').classList.toggle('on', id === 'qpop');
+  $('player').classList.toggle('qopen', !!id);
+  if (id !== 'whopop') whoOpen = null;
+  markWho();
+}
 function showQueue(on) {
-  $('qpop').hidden = !on; $('qbtn').setAttribute('aria-expanded', String(on)); $('qbtn').classList.toggle('on', on);
-  $('player').classList.toggle('qopen', on);
+  below(on ? 'qpop' : '');
   // The playing track in sight: in the opened player, in the middle, with what comes next.
   const now = on && $('queue').querySelector('li.now');
   if (now) now.scrollIntoView({ block: $('app').classList.contains('sheet') ? 'center' : 'nearest' });
@@ -655,7 +662,72 @@ $('qbtn').addEventListener('click', () => showQueue($('qpop').hidden));
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
   if (sheetOpen) closeSheet();
-  else if (!$('qpop').hidden) showQueue(false);
+  else if ($('player').classList.contains('qopen')) below('');
+});
+
+// Whose the track is: a tap on the name opens the songs. Yandex Music names each artist of the
+// track; at SoundCloud and YouTube it is the one whose page the track is on.
+let whoOpen = null, whoSig = null, whoTracks = [];
+function artistsOf(s, t) {
+  if (t.source === 'yandex') return (s.artists || []).map(a => ({ src: 'ya', key: 'ya ' + a.id, name: a.name, ask: { kind: 'ymartist', id: a.id }, all: { do: 'ymopen', of: 'artist', id: a.id } }));
+  if (t.source === 'youtube') {
+    const video = videoOf(t);
+    return video ? [{ src: 'yt', key: 'yt ' + t.artist, name: t.artist, ask: { kind: 'ytchannel', video } }] : [];
+  }
+  const page = /^https:\/\/soundcloud\.com\/[A-Za-z0-9_-]+(?=\/[^/?#])/.exec(t.url || '');
+  return page ? [{ src: 'sc', key: 'sc ' + page[0], name: t.artist, ask: { kind: 'find', q: page[0] }, all: { do: 'search', q: page[0] } }] : [];
+}
+function renderArtist(s, t) {
+  const el = $('artist'), whose = t ? artistsOf(s, t) : [];
+  const sig = (t ? t.artist : '') + '|' + whose.map(a => a.key).join('|');
+  if (sig === whoSig) return;
+  whoSig = sig;
+  el.classList.toggle('lnk', whose.length > 0);
+  if (!whose.length) { el.textContent = t ? t.artist : 'Включи что-нибудь или скажи Алисе'; return; }
+  // The names in the text as it is, each a button; the rest (commas, one without a page) stays.
+  const text = x => { const e = document.createElement('span'); e.textContent = x; if (x === ', ') e.className = 'sep'; return e; };
+  const parts = []; let rest = t.artist;
+  for (const a of whose) {
+    const at = rest.indexOf(a.name);
+    if (at < 0) continue;
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'whob'; b.dataset.key = a.key;
+    b.textContent = a.name; b.title = 'Песни: ' + a.name; b.onclick = () => openWho(a);
+    if (at) parts.push(text(rest.slice(0, at)));
+    parts.push(b); rest = rest.slice(at + a.name.length);
+  }
+  if (rest) parts.push(text(rest));
+  el.replaceChildren(...parts);
+  markWho();
+}
+function markWho() {
+  $('artist').classList.toggle('open', !!whoOpen);
+  $('artist').querySelectorAll('.whob').forEach(b => b.setAttribute('aria-expanded', String(!!whoOpen && whoOpen.key === b.dataset.key)));
+}
+// The arrow after the names belongs to the last of them.
+$('artist').addEventListener('click', e => {
+  const names = $('artist').querySelectorAll('.whob');
+  if (e.target === $('artist') && names.length) names[names.length - 1].click();
+});
+async function openWho(a) {
+  if (whoOpen && whoOpen.key === a.key) { below(''); return; }
+  whoOpen = a; whoTracks = [];
+  below('whopop');
+  $('whoname').textContent = a.name; $('whoall').hidden = true; $('wholist').replaceChildren();
+  busy($('whomsg'), 'Открываю…');
+  const r = await list(a.ask);
+  if (whoOpen !== a) return;
+  if (r.error || !r.length) { show($('whomsg'), r.error ? cap(r.error) : 'Песен не нашлось', true); return; }
+  show($('whomsg'), '');
+  whoTracks = r;
+  $('whoname').textContent = a.name + ' · ' + r.length;
+  $('wholist').replaceChildren(...r.map((t, i) => trackItem(t, mmss(t.duration), () => SEARCH[a.src].play(r, i, $('whomsg')))));
+  $('whobody').scrollTop = 0;
+  $('whoall').hidden = false;
+  markPlaying();
+}
+$('whoall').addEventListener('click', () => {
+  if (whoOpen.all) run($('whomsg'), 'Включаю…', whoOpen.all);
+  else SEARCH[whoOpen.src].play(whoTracks, 0, $('whomsg'));
 });
 
 // ---- the speaker's numbers: tiles on the home page ----

@@ -57,6 +57,7 @@ def reply_for(cmd, arg):
     if cmd == "RESUME": player["state"] = "playing"; return "sent"
     if cmd == "VOLUME": player["volume"] = int(arg); return "volume %s%%" % arg
     if cmd == "YMFIND": return json.dumps([YM(100 + i, "Song %d" % i) for i in range(4)])
+    if cmd == "YMLIST": return json.dumps([YM(300 + i, "Song %d" % i) for i in range(7)])
     if cmd == "YMLIKED": return json.dumps([YM(200 + i, "Liked %d" % i) for i in range(6)])
     if cmd in ("YMALBUMS", "YMARTISTS"):
         return json.dumps([{"id": str(900 + i), "title": "Shelf %d &amp; co" % i, "artist": "Lantern", "count": 9, "art": "https://evil.example/x.jpg"} for i in range(3)])
@@ -79,6 +80,7 @@ def reply_for(cmd, arg):
     if cmd == "YTMIX": return json.dumps([YT("m%010d" % i, "Mix song %d" % i) for i in range(20)])
     if cmd == "YTPLAYLISTS": return json.dumps([{"id": "PLcar%d" % i, "title": t, "count": "%d видео" % (10 + i), "art": "https://i.ytimg.com/vi/p%d/hq.jpg" % i}
                                                 for i, t in enumerate(["Для машины", "Рок", "Смотреть позже"])] + [{"id": "bad id", "title": "x"}])
+    if cmd == "YTCHANNEL": return json.dumps([YT("c%010d" % i, "Channel song %d" % i) for i in range(3)])
     if cmd == "YTPLAYLIST": return json.dumps([YT("p%010d" % i, "Playlist song %d" % i) for i in range(4)])
     if cmd == "YTAUTH": return json.dumps(yt_state)
     if cmd == "YTLOGIN":
@@ -297,6 +299,9 @@ try:
     s, _, body = req("POST", "/api/list", {"kind": "ytmix", "video": "a0000000001"}, A)
     check(s == 200 and len(json.loads(body)) == 20, "a video's mix is listed")
     check("error" in json.loads(req("POST", "/api/list", {"kind": "ytmix", "video": "bad"}, A)[2]), "a mix of a bad id is refused")
+    s, _, body = req("POST", "/api/list", {"kind": "ytchannel", "video": "a0000000001"}, A)
+    check(s == 200 and len(json.loads(body)) == 3, "the videos of a video's channel are listed")
+    check("error" in json.loads(req("POST", "/api/list", {"kind": "ytchannel", "video": "a000000000\n"}, A)[2]), "a channel of a bad id is refused")
     s, _, body = req("POST", "/api/list", {"kind": "ytplaylists"}, A); pls = json.loads(body) if s == 200 else []
     check([p["id"] for p in pls] == ["PLcar0", "PLcar1", "PLcar2"] and pls[0]["count"] == "10 видео", "the account's playlists, bad ids left out")
     s, _, body = req("POST", "/api/cmd", {"do": "ytopenpl", "id": "PLcar0"}, A)
@@ -340,6 +345,11 @@ try:
     s, _, body = req("POST", "/api/yandex", {"do": "tune", "diversity": "favorite", "mood": "calm\nNEXT", "language": "any"}, A)
     check("error" in json.loads(body), "a setting with a line break is refused")
     check(wait(lambda: json.loads(req("GET", "/api/state", None, A)[2]).get("wave") is True), "the page knows that the wave plays")
+    check(len(listed("ymartist", id="901")) == 7 and "error" in listed("ymartist", id="9\nNEXT"), "an artist's songs by the artist's id, a bad id refused")
+    check(json.loads(req("GET", "/api/state", None, A)[2]).get("artists") == [], "an older soundiya does not name the artists")
+    player["artists"] = [{"id": "901", "name": "Lantern"}, {"id": "9/..", "name": "x"}]
+    check(wait(lambda: json.loads(req("GET", "/api/state", None, A)[2]).get("artists") == [{"id": "901", "name": "Lantern"}]),
+          "whose the track is, without an id that cannot be asked for")
     check("error" in told(do="ymplay", tracks=["101", "x\nNEXT"]) and "error" in told(do="ymopen", of="album", id="9\nNEXT")
           and req("POST", "/api/cmd", {"do": "ymopen", "of": "x", "id": "9"}, A)[0] == 400, "bad ids are refused")
     s, _, body = req("GET", "/api/yandex", None, A); y = json.loads(body) if s == 200 else {}
@@ -423,10 +433,10 @@ try:
     check("FIND bonobo NEXT" in got, "a search stays one line")
     for want in ["PLAYIDS 1005,1006,1007", "SEEK 29", "PAUSE", "VOLUME 40", "OPENPL 501", "SLEEP 30", "JUMP 3",
                  "YTFIND кино", "YTLIKED", "YTPLAYIDS a0000000001,a0000000002", "YTWATCH on", "YTWATCH off", "YTLOGIN", "YTLOGOUT",
-                 "YTSUBS", "YTRECS", "YTHISTORY", "YTMIX a0000000001", "YTPLAYLISTS", "YTOPENPL PLcar0"]:
+                 "YTSUBS", "YTRECS", "YTHISTORY", "YTMIX a0000000001", "YTCHANNEL a0000000001", "YTPLAYLISTS", "YTOPENPL PLcar0"]:
         check(want in got, "→ " + want)
     check(not any("NEXT" in l and l.startswith("YT") for l in got), "nothing smuggled into a YouTube command")
-    for want in ["YMFIND кино NEXT", "YMLIKED", "YMALBUMS", "YMARTISTS", "YMPLAYIDS 101,102", "YMLIKES", "YMOPEN album 900", "YMOPEN artist 901", "YMPLAYLISTS", "YMOPEN playlist 5:1000", "YMWAVE", "YMTUNE favorite calm any", "YMLOGIN", "YMLOGOUT"]:
+    for want in ["YMFIND кино NEXT", "YMLIKED", "YMALBUMS", "YMARTISTS", "YMPLAYIDS 101,102", "YMLIKES", "YMOPEN album 900", "YMOPEN artist 901", "YMLIST artist 901", "YMPLAYLISTS", "YMOPEN playlist 5:1000", "YMWAVE", "YMTUNE favorite calm any", "YMLOGIN", "YMLOGOUT"]:
         check(want in got, "→ " + want)
     check(not any("NEXT" in l for l in got if l.startswith("YM") and not l.startswith("YMFIND ")), "nothing smuggled into a Yandex command")
     long = [l for l in got if l.startswith("YTPLAYIDS a0000000000")]

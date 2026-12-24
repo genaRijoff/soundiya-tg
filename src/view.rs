@@ -254,6 +254,7 @@ mod tests {
             volume: None,
             voice: false,
             wave: false,
+            artists: vec![],
             queue: (1..=tracks)
                 .map(|i| Entry {
                     id: i as u64,
