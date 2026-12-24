@@ -189,6 +189,26 @@ pub struct YouTubeStatus {
     pub history: Option<bool>,
 }
 
+/// The speaker's sign-in to Yandex Music, as soundiya tells it (`YMAUTH`).
+#[derive(Debug, Default, Clone, serde::Deserialize)]
+pub struct YandexStatus {
+    #[serde(default)]
+    pub signed_in: bool,
+    /// Whether the account has Plus; `None`: not known yet.
+    #[serde(default)]
+    pub plus: Option<bool>,
+    /// The code still waited for at `url`, and for how many seconds more.
+    #[serde(default)]
+    pub code: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub expires_in: u64,
+    /// Why the last sign-in did not happen.
+    #[serde(default)]
+    pub error: String,
+}
+
 /// YouTube: the account, the sign-in with a code, the liked videos.
 pub fn youtube_menu(status: Result<&YouTubeStatus, &str>) -> (String, Value) {
     let mut text = "▶️ <b>YouTube</b>\n\

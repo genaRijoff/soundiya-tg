@@ -15,7 +15,7 @@ const GENRES = [['Всё', ''], ['Хип-хоп', 'хип-хоп'], ['Элект
 const QUEUE = 25;
 const SHOWN = 5;          // rows of a list before «Показать все»
 const RECENT = 6;         // searches kept per source
-const SOURCES = { soundcloud: 'SoundCloud', youtube: 'YouTube' };
+const SOURCES = { soundcloud: 'SoundCloud', youtube: 'YouTube', yandex: 'Яндекс Музыка' };
 const VIEWS = ['home', 'player', 'assistant', 'station', 'connections', 'charts', 'logs', 'updates'];
 // «Колонка»'s parts: one item in the menu; tabs at the top of the page, on a phone a list on the first of them.
 const STATION = ['station', 'connections', 'charts', 'logs', 'updates'];
@@ -33,7 +33,7 @@ let chartTracks = [], likeTracks = [], resultTracks = [], resultSource = 'sc';
 let signedIn = null;      // SoundCloud account on the speaker
 let polling = null, stationPolling = null, systemPolling = null;
 let view = 'home';
-let source = 'sc';        // the source the home page shows: sc or yt
+let source = 'sc';        // the source the player's page shows: sc, yt or ya
 
 // The browser's own storage is a convenience (the source chosen, recent searches): it may be
 // missing or full, and nothing breaks then.
@@ -79,11 +79,11 @@ function plural(n, one, few, many) {
 }
 // The bot's words come in small letters (its menus use them inside a sentence).
 function cap(text) { return text ? text[0].toUpperCase() + text.slice(1) : ''; }
-// Covers only from SoundCloud's and YouTube's image servers (the page's CSP says the same).
-function okArt(url) { return /^https:\/\/([a-z0-9.-]+\.sndcdn\.com|i\.ytimg\.com)\//.test(url || ''); }
+// Covers only from SoundCloud's, YouTube's and Yandex's image servers (the page's CSP says the same).
+function okArt(url) { return /^https:\/\/([a-z0-9.-]+\.sndcdn\.com|i\.ytimg\.com|avatars\.(mds\.)?yandex\.net)\//.test(url || ''); }
 // SoundCloud covers come in sizes: the list size is small, the player wants a bigger one.
 function artSize(url, size) { return url ? url.replace(/-large\.(jpg|png)$/, '-' + size + '.$1') : ''; }
-function okPage(url) { return /^https:\/\/(soundcloud\.com\/|www\.youtube\.com\/watch\?v=)/.test(url || ''); }
+function okPage(url) { return /^https:\/\/(soundcloud\.com\/|www\.youtube\.com\/watch\?v=|music\.yandex\.ru\/)/.test(url || ''); }
 function setIcon(button, name) {
   if (button.dataset.icon === name) return;
   button.dataset.icon = name;
@@ -184,7 +184,7 @@ document.querySelectorAll('.logout').forEach(b => b.addEventListener('click', as
 // ---- pages ----
 function go(name) {
   // Older links: the music pages are the player now, Gemini is the conversation.
-  if (name === 'soundcloud' || name === 'youtube' || name === 'music') { setSource(name === 'youtube' ? 'yt' : stored('source', 'sc')); name = 'player'; }
+  if (['soundcloud', 'youtube', 'yandex', 'music'].includes(name)) { setSource({ youtube: 'yt', yandex: 'ya' }[name] || stored('source', 'sc')); name = 'player'; }
   if (name === 'gemini') name = 'assistant';
   const part = PARTS[name], from = view;
   view = part ? 'assistant' : VIEWS.includes(name) ? name : 'home';
@@ -193,6 +193,7 @@ function go(name) {
     if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   };
   const section = STATION.includes(view) ? 'station' : view;
+  $('app').classList.toggle('athome', view === 'home');
   document.querySelectorAll('[data-view]').forEach(a => mark(a, a.dataset.view === section));
   document.querySelectorAll('[data-tab]').forEach(a => mark(a, a.dataset.tab.split(' ').includes(view)));
   // Between «Колонка»'s parts the heading and the tabs stay as they are; only what is under them changes.
@@ -209,7 +210,7 @@ function go(name) {
   refreshStation();
   if (view === 'home') { loadSettings(); loadChat(); }
   if (view === 'station') loadZone();
-  if (view === 'station' || view === 'connections') { refreshYouTube(); loadSettings(); }
+  if (view === 'station' || view === 'connections') { refreshYouTube(); refreshYandex(); loadSettings(); }
   if (view === 'assistant') { loadSettings(); loadKeys(); }
   if (view === 'charts') loadCharts();
   if (view === 'logs') { logSig = ''; loadLogs(true); }
@@ -244,7 +245,7 @@ document.querySelectorAll('.back').forEach(a => a.addEventListener('click', e =>
 }));
 // The list: in a word, what is behind each. The connections as their own page shows them.
 function renderParts() {
-  const all = ['c-sc', 'c-yt', 'c-keys', 'c-bot'].map($), ok = all.filter(c => c.classList.contains('ok')).length;
+  const all = ['c-sc', 'c-yt', 'c-ya', 'c-keys', 'c-bot'].map($), ok = all.filter(c => c.classList.contains('ok')).length;
   $('k-conn').textContent = all.some(c => c.textContent === '–') ? '' : ok === all.length ? 'Всё работает' : ok + ' из ' + all.length;
   $('k-charts').textContent = station && has(station.cpu) ? 'Процессор ' + station.cpu + ' %' : '';
   const newer = upd && ((upd.bot || {}).newer || (upd.soundiya || {}).newer);
@@ -390,7 +391,7 @@ function renderPlayer(s) {
   $('repeatbtn').classList.toggle('on', !!s.repeat);
   $('repeatbtn').setAttribute('aria-pressed', String(!!s.repeat));
   $('openbtn').disabled = !(t && okPage(t.url));
-  $('openbtn').title = t && t.source === 'youtube' ? 'Открыть на YouTube' : 'Открыть на SoundCloud';
+  $('openbtn').title = 'Открыть ' + ({ youtube: 'на YouTube', yandex: 'в Яндекс Музыке' }[t && t.source] || 'на SoundCloud');
   if (!volDragging && typeof s.volume === 'number') setVolume(s.volume);
   choose($('sleepseg'), b => Number(b.dataset.min) === 0 && !s.sleep);
   $('sleeptext').textContent = s.sleep ? 'Сон через ' + s.sleep + ' мин' : 'Таймер сна';
@@ -430,7 +431,7 @@ function renderMini() {
   $('app').classList.toggle('withmini', show);
   if (!show) return;
   $('minititle').textContent = t.title;
-  $('miniartist').textContent = t.artist + ' · ' + (SOURCES[t.source] || SOURCES.soundcloud) + (player.state === 'paused' ? ' · пауза' : '');
+  $('miniartist').textContent = t.artist + ' · ' + (t.source === 'yandex' ? 'Яндекс' : SOURCES[t.source] || SOURCES.soundcloud) + (player.state === 'paused' ? ' · пауза' : '');
   setCover($('minicover'), okArt(t.art) ? t.art : '');
 }
 
@@ -522,13 +523,13 @@ $('openbtn').addEventListener('click', () => {
   if (t && okPage(t.url)) window.open(t.url, '_blank', 'noopener,noreferrer');
 });
 
-// The heart: the playing track into the likes (SoundCloud or YouTube) or out of them. It turns
+// The heart: the playing track into its source's likes or out of them. It turns
 // at once and back if refused; until the panel knows (s.liked null) it shows as not liked.
 let likeBusy = false;
 const HEARTS = ['likebtn', 'hplike'];
 function renderLike(s) {
   const t = current();
-  const can = !!t && s.state !== 'idle' && (t.source !== 'youtube' || !!videoOf(t));
+  const can = !!t && s.state !== 'idle' && (t.source === 'youtube' ? !!videoOf(t) : t.source === 'yandex' ? !!yandexOf(t) : true);
   for (const id of HEARTS) {
     const b = $(id);
     b.parentElement.classList.toggle('has-like', can);
@@ -550,7 +551,9 @@ async function toggleLike(b) {
   if (r.error) { press(!on); return; }
   show($('actmsg'), r.ok);
   // "Мои лайки" are read again.
-  if (t && t.source === 'youtube') ytLoaded = 0; else if (signedIn) loadMine();
+  if (t && t.source === 'youtube') ytLoaded = 0;
+  else if (t && t.source === 'yandex') { yaLoaded = 0; if (source === 'ya') loadYandex(); }
+  else if (signedIn) loadMine();
 }
 HEARTS.forEach(id => $(id).addEventListener('click', () => toggleLike($(id))));
 
@@ -616,6 +619,7 @@ $('hvolup').addEventListener('click', () => sendVolume(Math.min(10, Number($('hv
 $('sleepbtn').addEventListener('click', () => {
   const open = $('sleeppop').hidden;
   $('sleeppop').hidden = !open; $('sleepbtn').setAttribute('aria-expanded', String(open));
+  $('player').classList.toggle('sleeping', open);
   $('sleepbtn').classList.toggle('on', open || !!(player && player.sleep));
 });
 $('sleepseg').addEventListener('click', e => {
@@ -727,18 +731,38 @@ function facts(el, rows) {
     return [dt, dd];
   }));
 }
-// «Состояние» on the home page: soundiya, «узнай», the conversation, the keys, the space.
+// «Состояние» on the home page: soundiya, «узнай», the conversation, the keys, the space. On a
+// computer it is a row of pills in the heading (soundiya itself is in the line under it).
+function pills(rows) {
+  const el = $('hpills'), sig = JSON.stringify(rows);
+  if (el.dataset.sig === sig) return;
+  el.dataset.sig = sig;
+  el.replaceChildren(...rows.map(([name, value, level]) => {
+    const li = document.createElement('li'); li.className = level;
+    const dot = document.createElement('i'); dot.setAttribute('aria-hidden', 'true');
+    li.append(dot, name);
+    if (value) { const em = document.createElement('em'); em.textContent = value; li.append(em); }
+    return li;
+  }));
+}
 function renderHomeState() {
   const s = station || {}, g = gemini;
-  const rows = [['soundiya', reachable ? 'На связи' : 'Нет связи', !reachable]];
+  const rows = [['soundiya', reachable ? 'На связи' : 'Нет связи', !reachable]], top = [];
   if (g) {
+    const k = g.keys, ok = k.count - k.paused;
+    top.push(['«Алиса, узнай»', g.ask.on ? '' : 'выключено', g.ask.on ? 'ok' : '']);
+    top.push(['Разговор с ' + g.talk.with, g.talk.on ? '' : 'выключен', g.talk.on ? 'ok' : '']);
+    top.push(['Ключи Gemini', k.count ? ok + ' из ' + k.count : 'нет', ok > 0 ? 'ok' : 'bad']);
     rows.push(['«Алиса, узнай»', g.ask.on ? 'Включено' : 'Выключено']);
     rows.push(['Разговор с ' + g.talk.with, g.talk.on ? 'Включён' : 'Выключен']);
-    const k = g.keys, ok = k.count - k.paused;
     rows.push(['Ключи Gemini', k.count ? ok + ' из ' + k.count : 'Нет', !ok]);
   }
-  if (has(s.data_free) && has(s.data_total)) rows.push(['Свободно на диске', s.data_free + ' из ' + s.data_total + ' МБ', s.data_free < 5]);
+  if (has(s.data_free) && has(s.data_total)) {
+    rows.push(['Свободно на диске', s.data_free + ' из ' + s.data_total + ' МБ', s.data_free < 5]);
+    top.push(['Диск', s.data_free + ' МБ', s.data_free < 5 ? 'bad' : 'ok']);
+  }
   facts($('hstate'), rows);
+  pills(top);
 }
 // ---- time zone ----
 function renderZone(z) {
@@ -833,7 +857,7 @@ function shelfNav(box) {
 ['playlistbox', 'ytplbox'].forEach(id => shelfNav($(id)));
 
 // Plays a listing from track `i` on: that track and the ones after it — SoundCloud tracks by
-// id, YouTube videos by the id in their link.
+// id, YouTube videos and Yandex Music's tracks by the id in their link.
 function playFrom(tracks, i, el) {
   const ids = tracks.slice(i, i + QUEUE).map(t => t.id);
   return run(el, 'Включаю…', { do: 'play', ids });
@@ -844,18 +868,25 @@ function playVideos(tracks, i, el) {
   return run(el, 'Включаю…', { do: 'ytplay', videos });
 }
 
-// A list in a card: the first rows, «Показать все», «Включить все», a count.
-function fillList(box, tracks, play, empty) {
+function yandexOf(t) { const m = /^https:\/\/music\.yandex\.ru\/(?:album\/[A-Za-z0-9-]+\/)?track\/([A-Za-z0-9-]{1,64})$/.exec(t.url || ''); return m ? m[1] : null; }
+function playYandex(tracks, i, el) {
+  const ids = tracks.slice(i, i + QUEUE).map(yandexOf).filter(Boolean);
+  return run(el, 'Включаю…', { do: 'ymplay', tracks: ids });
+}
+
+// A list in a card: the first rows, «Показать все», «Включить все», a count. `playAll` when all
+// of it is not simply the list from its first row on (null: no such button).
+function fillList(box, tracks, play, empty, playAll) {
   const ul = box.querySelector('.list'), none = box.querySelector('.empty'), more = box.querySelector('.more');
   const msg = box.querySelector('.msg'), all = box.querySelector('.playall'), count = box.querySelector('.cnt');
   box.tracks = tracks;
   none.hidden = tracks.length > 0; none.textContent = empty;
-  if (count && tracks.length) count.textContent = String(tracks.length);
-  if (all) { all.hidden = !tracks.length; all.onclick = () => play(tracks, 0, msg); }
+  if (count) count.textContent = tracks.length ? String(tracks.length) : '';
+  if (all) { all.hidden = !tracks.length || playAll === null; all.onclick = () => (playAll || play)(tracks, 0, msg); }
   const draw = () => {
     const open = box.classList.contains('open');
     const shown = open ? tracks : tracks.slice(0, SHOWN);
-    ul.replaceChildren(...shown.map((t, i) => trackItem(t, mmss(t.duration), () => play(tracks, i, msg))));
+    ul.replaceChildren(...shown.map((t, i) => trackItem(t, has(t.duration) ? mmss(t.duration) : '', () => play(tracks, i, msg))));
     more.hidden = tracks.length <= SHOWN;
     more.textContent = open ? 'Свернуть' : 'Показать все ' + tracks.length;
     markPlaying();
@@ -863,11 +894,11 @@ function fillList(box, tracks, play, empty) {
   more.onclick = () => { box.classList.toggle('open'); draw(); };
   draw();
 }
-function listFailed(box, error) {
+function listFailed(box, error, who) {
   box.querySelector('.list').replaceChildren();
   box.querySelector('.more').hidden = true;
   const none = box.querySelector('.empty');
-  none.hidden = false; none.textContent = 'YouTube это не отдал: ' + error;
+  none.hidden = false; none.textContent = (who || 'YouTube') + ' это не отдал: ' + error;
   const all = box.querySelector('.playall'); if (all) all.hidden = true;
 }
 function listLoading(box) {
@@ -875,17 +906,25 @@ function listLoading(box) {
   none.hidden = false; none.textContent = 'Загружаю…';
 }
 
-// ---- the source: SoundCloud or YouTube ----
+// ---- the source: SoundCloud, YouTube or Yandex Music ----
+// Each: the search's placeholder, the name over what it found, its listing, how that is played.
+const SEARCH = {
+  sc: { hint: 'Поиск или ссылка', name: 'SoundCloud', kind: 'find', play: playFrom },
+  yt: { hint: 'Поиск на YouTube', name: 'YouTube', kind: 'ytfind', play: playVideos },
+  ya: { hint: 'Поиск музыки', name: 'Яндекс Музыка', kind: 'ymfind', play: playYandex },
+};
 function setSource(src) {
-  source = src === 'yt' ? 'yt' : 'sc';
+  source = SEARCH[src] ? src : 'sc';
   store('source', source);
   choose($('srcswitch'), b => b.dataset.src === source);
   $('src-sc').hidden = source !== 'sc';
   $('src-yt').hidden = source !== 'yt';
-  $('query').placeholder = source === 'yt' ? 'Поиск на YouTube' : 'Поиск или ссылка';
+  $('src-ya').hidden = source !== 'ya';
+  $('query').placeholder = SEARCH[source].hint;
   $('resultsbox').hidden = true;
   renderRecent();
   if (source === 'yt') loadYouTubeLists(false);
+  if (source === 'ya') { choose($('yakinds'), b => b.dataset.kind === yaKind); loadYandex(); }
 }
 $('srcswitch').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setSource(b.dataset.src); });
 
@@ -924,27 +963,27 @@ function remember(q) {
 async function search() {
   const q = $('query').value.trim();
   if (!q) return;
-  const yt = source === 'yt';
+  const from = SEARCH[source];
   resultSource = source;
   $('resultsbox').hidden = false;
   $('results').replaceChildren();
   $('resultsall').hidden = true;
-  $('resultstitle').textContent = (yt ? 'YouTube: ' : 'SoundCloud: ') + q;
+  $('resultstitle').textContent = from.name + ': ' + q;
   busy($('searchmsg'), q.startsWith('https://') ? 'Открываю ссылку…' : 'Ищу…');
   remember(q);
-  const r = await list(yt ? { kind: 'ytfind', q } : { kind: 'find', q });
+  const r = await list({ kind: from.kind, q });
   if (resultSource !== source) return;
   if (r.error) { show($('searchmsg'), r.error, true); return; }
   if (!r.length) { show($('searchmsg'), 'Ничего не нашлось', true); return; }
   show($('searchmsg'), '');
   resultTracks = r;
-  const play = yt ? playVideos : playFrom;
+  const play = from.play;
   $('results').replaceChildren(...r.map((t, i) => trackItem(t, mmss(t.duration), () => play(r, i, $('searchmsg')))));
   $('resultsall').hidden = false;
   markPlaying();
 }
 $('searchform').addEventListener('submit', e => { e.preventDefault(); search(); });
-$('resultsall').addEventListener('click', () => (resultSource === 'yt' ? playVideos : playFrom)(resultTracks, 0, $('searchmsg')));
+$('resultsall').addEventListener('click', () => SEARCH[resultSource].play(resultTracks, 0, $('searchmsg')));
 $('resultsclose').addEventListener('click', () => { $('resultsbox').hidden = true; });
 
 // ---- SoundCloud ----
@@ -1128,6 +1167,102 @@ $('ytlogin').addEventListener('click', async () => {
   const r = await api('/api/youtube', { do: out ? 'logout' : 'login' });
   show($('ytloginmsg'), r.error || '', !!r.error);
   if (!r.error) renderYouTube(r);
+});
+
+// ---- Yandex Music ----
+let ya = null;              // the last /api/yandex
+let yaLoaded = 0, yaKind = 'ymliked', yaLoginTimer = null, yaCodeEnds = 0;
+let yaLists = {};           // «Мне нравится» by what is shown: tracks, albums, artists
+const YA_EMPTY = { ymliked: 'Лайков пока нет', ymalbums: 'Альбомов пока нет', ymartists: 'Артистов пока нет' };
+function openShelf(of) {
+  return (items, i, el) => run(el, 'Включаю «' + items[i].title + '»…', { do: 'ymopen', of, id: items[i].ref });
+}
+function renderYandexLikes(r) {
+  const box = $('yalikesbox');
+  if (yaKind === 'ymliked') { fillList(box, r, playYandex, YA_EMPTY.ymliked, (_, i, el) => run(el, 'Включаю «Мне нравится»…', { do: 'ymlikes' })); return; }
+  const of = yaKind === 'ymalbums' ? 'album' : 'artist';
+  // An album's number may be some track's number too: the rows get names of their own.
+  const rows = r.map(s => ({ id: of + '-' + s.id, ref: s.id, title: s.title, art: s.art,
+    artist: [s.artist, s.count ? plural(s.count, 'трек', 'трека', 'треков') : ''].filter(Boolean).join(' · ') }));
+  fillList(box, rows, openShelf(of), YA_EMPTY[yaKind], null);
+}
+// The likes shown, read when the tab is first opened, after five minutes and after a like.
+async function loadYandex() {
+  const fresh = Date.now() - yaLoaded < 5 * 60 * 1000;
+  if (!fresh) {
+    yaLoaded = Date.now(); yaLists = {};
+    const status = await api('/api/yandex');
+    if (status.error) { yaLoaded = 0; ya = null; } else ya = status;
+    const [why, enter] = $('yaout').children;
+    why.textContent = status.error ? cap(status.error) : 'Поиск и «Мне нравится» появятся после входа в Яндекс. Нужна подписка Плюс.';
+    enter.hidden = !!status.error;
+    $('yaout').hidden = !!(ya && ya.signed_in);
+    $('yalikesbox').hidden = !(ya && ya.signed_in);
+    choose($('yakinds'), b => b.dataset.kind === yaKind);
+  }
+  if (!ya || !ya.signed_in) return;
+  const box = $('yalikesbox'), kind = yaKind;
+  if (yaLists[kind]) { renderYandexLikes(yaLists[kind]); return; }
+  if (box.dataset.kind !== kind) { box.querySelector('.list').replaceChildren(); box.querySelector('.more').hidden = true; box.classList.remove('open'); box.querySelector('.cnt').textContent = ''; }
+  box.dataset.kind = kind;
+  listLoading(box);
+  const r = await list({ kind });
+  if (r.error) yaLoaded = 0; else yaLists[kind] = r;
+  if (kind !== yaKind) return;
+  if (r.error) listFailed(box, r.error, 'Яндекс'); else renderYandexLikes(r);
+}
+$('yakinds').addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b || b.dataset.kind === yaKind) return;
+  yaKind = b.dataset.kind;
+  $('yalikesbox').classList.remove('open');
+  show($('yalikesbox').querySelector('.msg'), '');
+  choose($('yakinds'), x => x.dataset.kind === yaKind);
+  loadYandex();
+});
+
+// The sign-in: a code to enter at ya.ru/device; it holds for minutes, so the seconds are shown.
+async function refreshYandex() {
+  renderYandex(await api('/api/yandex'));
+}
+function renderYandex(r) {
+  clearTimeout(yaLoginTimer);
+  if (r.error) {
+    setState($('c-ya'), cap(r.error), false); $('yalogin').hidden = true; $('yacode').hidden = true;
+    renderParts();
+    return;
+  }
+  const was = ya && ya.signed_in;
+  ya = r;
+  if (was !== null && was !== r.signed_in) { yaLoaded = 0; if (source === 'ya') loadYandex(); }
+  const waiting = !r.signed_in && !!r.code;
+  setState($('c-ya'), r.signed_in ? 'Вход выполнен' + (r.plus === true ? ' · Плюс' : r.plus === false ? ' · нет Плюса' : '') : waiting ? 'Жду вход' : 'Без входа',
+    r.signed_in ? r.plus !== false : null);
+  renderParts();
+  $('yalogin').hidden = false;
+  $('yalogin').textContent = r.signed_in ? 'Выйти' : waiting ? 'Отмена' : 'Войти';
+  $('yacode').hidden = !waiting;
+  if (waiting) {
+    $('yacodetext').textContent = r.code;
+    const url = /^https:\/\/(ya\.ru|([a-z]+\.)?yandex\.(ru|com))\/[A-Za-z0-9/_-]*$/.test(r.url || '') ? r.url : 'https://ya.ru/device';
+    $('yacodeurl').href = url; $('yacodeurl').textContent = url.replace('https://', '');
+    yaCodeEnds = Date.now() + (r.expires_in || 0) * 1000;
+    tickYandexCode();
+    yaLoginTimer = setTimeout(refreshYandex, 4000);
+  }
+  show($('yaloginmsg'), r.problem && !r.signed_in && !waiting ? 'Вход не удался: ' + r.problem : '', true);
+}
+function tickYandexCode() {
+  const left = Math.max(0, Math.round((yaCodeEnds - Date.now()) / 1000));
+  $('yacodeleft').textContent = left ? 'Код действует ' + mmss(left) : '';
+}
+setInterval(() => { if (!$('yacode').hidden) tickYandexCode(); }, 1000);
+$('yalogin').addEventListener('click', async () => {
+  const out = ya && (ya.signed_in || ya.code);
+  busy($('yaloginmsg'), !out ? 'Прошу код у Яндекса…' : ya.signed_in ? 'Выхожу…' : 'Отменяю…');
+  const r = await api('/api/yandex', { do: out ? 'logout' : 'login' });
+  show($('yaloginmsg'), r.error || '', !!r.error);
+  if (!r.error) renderYandex(r);
 });
 
 // ---- the speaker's state ----

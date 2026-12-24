@@ -943,6 +943,12 @@ impl Bot {
         serde_json::from_str(&json).map_err(|_| "непонятный ответ soundiya".to_owned())
     }
 
+    /// The sign-in to Yandex Music; the error is soundiya's own.
+    pub async fn yandex_status(&self) -> Result<admin::YandexStatus, String> {
+        let json = self.command("YMAUTH", "").await?;
+        serde_json::from_str(&json).map_err(|_| "непонятный ответ soundiya".to_owned())
+    }
+
     async fn youtube_menu(&self) -> (String, serde_json::Value) {
         let status = self.youtube_status().await;
         admin::youtube_menu(status.as_ref().map_err(String::as_str))

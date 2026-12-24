@@ -56,6 +56,14 @@ def reply_for(cmd, arg):
     if cmd == "PAUSE": player["state"] = "paused"; return "sent"
     if cmd == "RESUME": player["state"] = "playing"; return "sent"
     if cmd == "VOLUME": player["volume"] = int(arg); return "volume %s%%" % arg
+    if cmd == "YMFIND": return json.dumps([YM(100 + i, "Song %d" % i) for i in range(4)])
+    if cmd == "YMLIKED": return json.dumps([YM(200 + i, "Liked %d" % i) for i in range(6)])
+    if cmd in ("YMALBUMS", "YMARTISTS"):
+        return json.dumps([{"id": str(900 + i), "title": "Shelf %d &amp; co" % i, "artist": "Lantern", "count": 9, "art": "https://evil.example/x.jpg"} for i in range(3)])
+    if cmd == "YMAUTH": return json.dumps(ym_state)
+    if cmd == "YMLOGIN":
+        ym_state.update(signed_in=False, plus=None, code="abcd1234", url="https://ya.ru/device", expires_in=300); return json.dumps(ym_state)
+    if cmd == "YMLOGOUT": ym_state.update(signed_in=False, plus=None, code="", url="", expires_in=0); return "ymlogout"
     if cmd == "YTFIND": return json.dumps([YT("a%010d" % i, "Clip %d" % i) for i in range(5)])
     if cmd == "YTLIKED": return json.dumps([YT("l%010d" % i, "Liked %d" % i) for i in range(3)])
     if cmd == "YTSUBS": return json.dumps([YT("s%010d" % i, "New from a channel %d" % i) for i in range(8)])
@@ -74,6 +82,10 @@ def reply_for(cmd, arg):
 def YT(video, title):
     return {"id": 4503599627370000 + int(video[1:]), "artist": "Coastline", "title": title, "duration": 200,
             "art": "https://i.ytimg.com/vi/%s/hqdefault.jpg" % video, "url": "https://www.youtube.com/watch?v=" + video}
+def YM(i, title):
+    return {"id": (1 << 51) + i, "artist": "Lantern", "title": title, "duration": 190,
+            "art": "https://avatars.yandex.net/get-music-content/%d/a/400x400" % i, "url": "https://music.yandex.ru/album/9/track/%d" % i}
+ym_state = {"signed_in": True, "plus": True, "code": "", "url": "", "expires_in": 0, "error": ""}
 yt_state = {"signed_in": True, "name": "", "code": "", "url": "", "expires_in": 0, "error": ""}
 
 def soundiya():
@@ -297,6 +309,27 @@ try:
     s, _, body = req("POST", "/api/youtube", {"do": "logout"}, A)
     check(s == 200 and json.loads(body).get("signed_in") is False, "«Выйти» signs out")
     check(req("POST", "/api/youtube", {"do": "rm"}, A)[0] == 400, "other YouTube actions are refused")
+
+    # Yandex Music: the search, the likes, an album or an artist whole, the sign-in with a code.
+    def listed(kind, **more): return json.loads(req("POST", "/api/list", {"kind": kind, **more}, A)[2])
+    def told(**cmd): return json.loads(req("POST", "/api/cmd", cmd, A)[2])
+    found = listed("ymfind", q="кино\nNEXT")
+    check(len(found) == 4 and found[0]["source"] == "yandex" and found[0]["art"].startswith("https://avatars.yandex.net/")
+          and found[0]["url"] == "https://music.yandex.ru/album/9/track/100", f"a search in Yandex Music ({str(found)[:120]})")
+    check(len(listed("ymliked")) == 6, "«Мне нравится» is listed")
+    shelf = listed("ymalbums")
+    check(len(shelf) == 3 and shelf[0] == {"id": "900", "title": "Shelf 0 & co", "artist": "Lantern", "count": 9, "art": ""} and len(listed("ymartists")) == 3,
+          f"liked albums and artists, without a cover from elsewhere ({str(shelf)[:120]})")
+    check("ok" in told(do="ymplay", tracks=["101", "102"]) and "ok" in told(do="ymlikes") and "ok" in told(do="ymopen", of="album", id="900")
+          and "ok" in told(do="ymopen", of="artist", id="901"), "tracks, all the likes, an album and an artist play")
+    check("error" in told(do="ymplay", tracks=["101", "x\nNEXT"]) and "error" in told(do="ymopen", of="album", id="9\nNEXT")
+          and req("POST", "/api/cmd", {"do": "ymopen", "of": "x", "id": "9"}, A)[0] == 400, "bad ids are refused")
+    s, _, body = req("GET", "/api/yandex", None, A); y = json.loads(body) if s == 200 else {}
+    check(y.get("signed_in") is True and y.get("plus") is True and y.get("problem") == "", f"the state of the sign-in ({body[:120]})")
+    s, _, body = req("POST", "/api/yandex", {"do": "logout"}, A); check(json.loads(body).get("signed_in") is False, "signed out")
+    s, _, body = req("POST", "/api/yandex", {"do": "login"}, A); y = json.loads(body)
+    check(y.get("code") == "abcd1234" and y.get("url") == "https://ya.ru/device" and y.get("expires_in") == 300, "a sign-in: the code and where to enter it")
+    check(req("POST", "/api/yandex", {"do": "rm"}, A)[0] == 400 and req("GET", "/api/yandex", None, {})[0] == 401, "other actions, or no session, are refused")
     # Gemini settings: the same checks as the menus; a change is taken whole or not at all.
     s, _, body = req("GET", "/api/settings", None, A); g = json.loads(body) if s == 200 else {}
     check(s == 200 and g["talk"]["name"] == "Витя" and len(g["choices"]["characters"]) == 5 and g["keys"]["count"] == 0
@@ -375,6 +408,9 @@ try:
                  "YTSUBS", "YTRECS", "YTHISTORY", "YTMIX a0000000001", "YTPLAYLISTS", "YTOPENPL PLcar0"]:
         check(want in got, "→ " + want)
     check(not any("NEXT" in l and l.startswith("YT") for l in got), "nothing smuggled into a YouTube command")
+    for want in ["YMFIND кино NEXT", "YMLIKED", "YMALBUMS", "YMARTISTS", "YMPLAYIDS 101,102", "YMLIKES", "YMOPEN album 900", "YMOPEN artist 901", "YMLOGIN", "YMLOGOUT"]:
+        check(want in got, "→ " + want)
+    check(not any("NEXT" in l for l in got if l.startswith("YM") and not l.startswith("YMFIND ")), "nothing smuggled into a Yandex command")
     long = [l for l in got if l.startswith("YTPLAYIDS a0000000000")]
     check(long and len(long[0]) <= 300 and long[0].count(",") == 23, f"a long list is cut to what fits one line ({len(long[0]) if long else 0})")
     check(any(l.startswith("SAY Привет") for l in got), "→ SAY for Alice's voice test")
@@ -403,6 +439,15 @@ try:
     check(wait(lambda: liked() is False), "another one does not")
     r = press(True)
     check(r.get("ok") == "♥ в «Понравившихся» YouTube" and sent("LIKE yt z0000000009"), "liked by its video id")
+    player["queue"] = queue + [YM(203, "Liked 3"), YM(777, "Not liked")]
+    player["index"] = len(queue) + 1
+    check(wait(lambda: liked() is True), "a liked track of Yandex Music shows as liked")
+    r = press(False)
+    check(r.get("ok") == "убрано из лайков" and sent("UNLIKE ym 203") and liked() is False, "unliked by its id")
+    player["index"] = len(queue) + 2
+    check(wait(lambda: liked() is False), "another one does not")
+    r = press(True)
+    check(r.get("ok") == "♥ в «Мне нравится» Яндекс Музыки" and sent("LIKE ym 777"), "liked by its id")
     player["queue"], player["index"] = queue, 2
 
     # Logout, then the lock.

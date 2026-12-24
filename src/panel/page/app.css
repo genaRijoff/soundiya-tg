@@ -284,6 +284,9 @@ input::placeholder, textarea::placeholder { color: var(--hint); opacity: 1; }
 .hvol p { grid-column: 1 / -1; margin: 0; text-align: center; color: var(--fg2); font-size: 13px; line-height: 18px; letter-spacing: 0; }
 .hvol b { color: var(--fg); }
 
+/* The speaker's state as pills in the heading, on a computer (below). */
+.pills { display: none; }
+
 /* Facts: a name on the left, a value on the right, the same row everywhere. */
 .about { display: grid; grid-template-columns: max-content minmax(0, 1fr); margin: 0; }
 .about dt, .about dd { margin: 0; padding: 10px 0; font-size: 15px; line-height: 20px; border-top: .5px solid var(--line); }
@@ -298,7 +301,10 @@ input::placeholder, textarea::placeholder { color: var(--hint); opacity: 1; }
 .browse { min-width: 0; }
 .rail { position: sticky; top: 24px; display: grid; gap: 12px; min-width: 0; }
 .srcswitch { display: flex; margin-bottom: 12px; }
-.srcswitch button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 38px; border-radius: 9px; font-weight: 600; min-width: 0; }
+.srcswitch button { flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 38px; padding: 0 6px; border-radius: 9px; font-weight: 600; min-width: 0; }
+/* «Мне нравится» of Yandex Music: tracks, albums or artists. */
+.kinds { display: flex; margin-bottom: 12px; }
+.kinds button { flex: 1; padding: 0 4px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
 .chips:empty { display: none; }
 .chips button { border: 0; background: var(--fill); color: var(--fg); border-radius: 999px; height: 32px; padding: 0 14px; font-size: 14px; font-weight: 600;
@@ -526,7 +532,7 @@ textarea { width: 100%; min-height: 110px; resize: vertical; border-radius: 14px
 .ytcode { display: grid; gap: 4px; padding: 14px 16px; border-radius: 14px; background: var(--fill); font-size: 13px; line-height: 18px; }
 .ytcode a { text-decoration: underline; }
 .ytcode b { font: 700 22px/28px var(--mono); letter-spacing: .08em; overflow-wrap: anywhere; }
-.ytcode small { color: var(--hint); }
+.ytcode small { color: var(--hint); font-variant-numeric: tabular-nums; }
 
 /* Графики */
 .cgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
@@ -593,6 +599,53 @@ textarea { width: 100%; min-height: 110px; resize: vertical; border-radius: 14px
 .mini-bar i { display: block; height: 100%; width: 0; background: var(--ring); }
 .mini-ring { display: none; }
 
+/* On a computer Home and the player fit a laptop's window whole: Home is as high as the window,
+   the covers take what the rest leaves of it (508px and 466px here are that rest). */
+@media (min-width: 861px) {
+  .view { padding-top: 24px; }
+  h1 { font-size: 28px; line-height: 32px; }
+  .ph { margin-bottom: 16px; }
+
+  .app.athome .view { display: grid; height: 100vh; min-height: 560px; padding-bottom: 24px; }
+  #page-home.on { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); min-height: 0; }
+  #page-home .ph { align-items: center; margin-bottom: 14px; }
+  #hstatebox { display: none; }
+  .pills { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin: 0; padding: 0; list-style: none; }
+  .pills li { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 13px; border-radius: 999px; background: var(--fill); font-size: 13px; line-height: 18px; font-weight: 500; letter-spacing: 0; white-space: nowrap; }
+  .pills i { width: 7px; height: 7px; border-radius: 50%; background: var(--hint); flex: none; }
+  .pills .ok i { background: var(--ok); } .pills .bad i { background: var(--warn); }
+  .pills em { font-style: normal; font-weight: 400; color: var(--fg2); }
+  .tiles { gap: 14px; }
+  .tile { grid-template: 18px 32px / auto minmax(0, 1fr); align-items: center; column-gap: 14px; padding: 12px 16px; border-radius: 18px; }
+  .tile .k { grid-area: 1 / 1 / 2 / 3; }
+  .tile .c { grid-area: 1 / 1 / 2 / 3; justify-self: end; max-width: 68%; }
+  .tile .n { grid-area: 2 / 1; margin: 0; font-size: 28px; line-height: 32px; }
+  .tile .n small { font-size: 13px; margin-left: 2px; }
+  .spark { position: static; grid-area: 2 / 2; height: 26px; }
+  .spark polygon { opacity: .07; }
+  .jhome { gap: 14px; margin-top: 14px; min-height: 0; align-items: stretch; }
+  .jrail { grid-template-rows: minmax(0, 1fr); }
+  .chat { height: auto; min-height: 0; }
+  .chat-h { padding: 12px 18px; }
+  .orb { width: 28px; height: 28px; }
+  .composer { padding: 10px 14px; }
+  .hp { gap: 14px; padding: 20px 22px 18px; align-content: center; }
+  .hp .disc { width: clamp(96px, calc(100vh - 508px), 240px); height: auto; aspect-ratio: 1; }
+
+  .np { --rest: 466px; gap: 12px; padding: 18px 22px 16px; }
+  .np.sleeping { --rest: 512px; }
+  .np .disc { width: clamp(96px, calc(100vh - var(--rest)), 300px); }
+  /* The queue opened: the cover beside the title, the list down to the window's edge. */
+  .np.qopen { display: flex; flex-direction: column; align-items: stretch; max-height: calc(100vh - 94px); }
+  .np.qopen > * { flex: none; }
+  .np.qopen .np-top { flex-direction: row; align-items: center; gap: 16px; }
+  .np.qopen .disc { width: 76px; margin: 0; --pad: 6px; }
+  .np.qopen .ring circle { stroke-width: 3.6; }
+  .np.qopen .np-info { flex: 1; }
+  .np.qopen .np-title { font-size: 16px; line-height: 20px; }
+  .np.qopen .queue { flex: 0 1 auto; min-height: 120px; max-height: none; }
+}
+
 @media (max-width: 1100px) {
   .home, .jhome { grid-template-columns: minmax(0, 1fr) 320px; }
   .np-actions .chip .ic { display: none; }
@@ -602,8 +655,18 @@ textarea { width: 100%; min-height: 110px; resize: vertical; border-radius: 14px
   .qt b { font-size: 14px; white-space: normal; line-height: 18px; }
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+/* A narrow window: the tiles in two rows, the pills maybe too. */
+@media (min-width: 861px) and (max-width: 1100px) {
+  .app.athome .view { min-height: 710px; }
+  .hp .disc { width: clamp(96px, calc(100vh - 640px), 200px); }
+  .np.sleeping { --rest: 548px; }
+  .srcswitch button { padding: 0 2px; font-size: 13px; }
+  .srcswitch .ic { display: none; }
+}
 
 @media (max-width: 860px) {
+  .srcswitch button { gap: 5px; font-size: 14px; }
+  .srcswitch .ic { width: 17px; height: 17px; }
   :root { --bar: 62px; --tabs: calc(var(--bar) + env(safe-area-inset-bottom)); }
   .app { grid-template-columns: minmax(0, 1fr); }
   .side { display: none; }

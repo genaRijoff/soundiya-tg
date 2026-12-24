@@ -131,9 +131,10 @@ pub fn peer_allowed(ip: IpAddr) -> bool {
 }
 
 /// Headers every answer carries: the page runs only its own script and font and loads covers
-/// from SoundCloud's and YouTube's image servers; no framing, no referrer.
+/// from SoundCloud's, YouTube's and Yandex's image servers; no framing, no referrer.
 const SECURITY: &str = "Content-Security-Policy: default-src 'none'; script-src 'self'; \
-style-src 'self' 'unsafe-inline'; img-src 'self' data: https://*.sndcdn.com https://i.ytimg.com; \
+style-src 'self' 'unsafe-inline'; img-src 'self' data: https://*.sndcdn.com https://i.ytimg.com \
+https://avatars.yandex.net https://avatars.mds.yandex.net; \
 font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; \
 frame-ancestors 'none'\r\n\
 X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\n\

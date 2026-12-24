@@ -355,6 +355,11 @@ async fn route(bot: &Arc<Bot>, request: &http::Request, body: &[u8], peer: IpAdd
             Ok(action) => youtube_action(bot, action).await,
             Err(_) => error("400 Bad Request", "непонятная команда"),
         },
+        ("GET", "/api/yandex") => yandex_state(bot).await,
+        ("POST", "/api/yandex") => match serde_json::from_slice::<YandexAction>(body) {
+            Ok(action) => yandex_action(bot, action).await,
+            Err(_) => error("400 Bad Request", "непонятная команда"),
+        },
         ("GET", "/api/station") => json("200 OK", &station_view(bot).await.to_string()),
         ("GET", "/api/keys") => json("200 OK", &keys_view(bot).to_string()),
         ("POST", "/api/keys") => match serde_json::from_slice::<KeyAction>(body) {
@@ -463,7 +468,8 @@ fn locked(left: Duration) -> Vec<u8> {
     )
 }
 
-/// One track as the page gets it: covers and page links only to SoundCloud and YouTube.
+/// One track as the page gets it: covers and page links only to SoundCloud, YouTube
+/// and Yandex Music.
 #[derive(Serialize, Deserialize)]
 struct Track {
     id: u64,
@@ -474,7 +480,7 @@ struct Track {
     art: String,
     #[serde(default)]
     url: String,
-    /// `soundcloud` or `youtube`, by the page link: the player shows where a track is from.
+    /// `soundcloud`, `youtube` or `yandex`, by the page link: the player shows where a track is from.
     #[serde(default, skip_deserializing)]
     source: &'static str,
 }
@@ -486,19 +492,28 @@ fn safe_art(url: &str) -> String {
     let ok = url
         .strip_prefix("https://")
         .and_then(|rest| rest.split('/').next())
-        .is_some_and(|host| host.ends_with(".sndcdn.com") || host == "i.ytimg.com")
+        .is_some_and(|host| {
+            host.ends_with(".sndcdn.com")
+                || matches!(
+                    host,
+                    "i.ytimg.com" | "avatars.yandex.net" | "avatars.mds.yandex.net"
+                )
+        })
         && plain_url(url);
     if ok { url.to_owned() } else { String::new() }
 }
 fn safe_page(url: &str) -> String {
     let ok = (url.starts_with("https://soundcloud.com/")
-        || url.starts_with("https://www.youtube.com/watch?v="))
+        || url.starts_with("https://www.youtube.com/watch?v=")
+        || url.starts_with("https://music.yandex.ru/"))
         && plain_url(url);
     if ok { url.to_owned() } else { String::new() }
 }
 fn source(page: &str) -> &'static str {
     if page.starts_with("https://www.youtube.com/") {
         "youtube"
+    } else if page.starts_with("https://music.yandex.ru/") {
+        "yandex"
     } else {
         "soundcloud"
     }
@@ -830,6 +845,98 @@ fn youtube_problem(error: &str) -> String {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "do", rename_all = "lowercase")]
+enum YandexAction {
+    Login,
+    Logout,
+}
+
+/// The sign-in to Yandex (a code to enter at ya.ru/device) and the sign-out; the likes listed
+/// before are someone else's after either.
+async fn yandex_action(bot: &Bot, action: YandexAction) -> Vec<u8> {
+    let command = match action {
+        YandexAction::Login => "YMLOGIN",
+        YandexAction::Logout => "YMLOGOUT",
+    };
+    let panel = bot.panel();
+    panel
+        .cache
+        .lock()
+        .unwrap()
+        .retain(|key, _| !key.starts_with("YM"));
+    panel
+        .liked
+        .lock()
+        .unwrap()
+        .retain(|key, _| !key.starts_with("ym:"));
+    if let Err(e) = bot.soundiya_slow(command, "", READ_WITHIN).await {
+        return error("200 OK", &yandex_problem(&e));
+    }
+    yandex_state(bot).await
+}
+
+/// The sign-in as the page gets it (`problem` as in `youtube_state`).
+async fn yandex_state(bot: &Bot) -> Vec<u8> {
+    match bot.yandex_status().await {
+        Ok(s) => json(
+            "200 OK",
+            &serde_json::json!({
+                "signed_in": s.signed_in,
+                "plus": s.plus,
+                "code": s.code,
+                "url": s.url,
+                "expires_in": s.expires_in,
+                "problem": yandex_problem(&s.error),
+            })
+            .to_string(),
+        ),
+        Err(e) => error("200 OK", &yandex_problem(&e)),
+    }
+}
+
+fn yandex_problem(error: &str) -> String {
+    if error == "unknown command" {
+        "эта версия soundiya не знает Яндекс Музыку — обнови её в «Обновлениях»".to_owned()
+    } else if error.starts_with("not signed in to Yandex")
+        || error.starts_with("the Yandex sign-in is no longer valid")
+    {
+        "нужен вход в Яндекс: «Подключения» → Яндекс Музыка → «Войти»".to_owned()
+    } else if error.starts_with("Yandex Music gives only a preview") {
+        "Яндекс даёт только отрывок: у аккаунта нет подписки Плюс".to_owned()
+    } else if error == "the code expired" {
+        "код больше не действует, запроси новый".to_owned()
+    } else {
+        error.to_owned()
+    }
+}
+
+/// An id of Yandex Music (a track, an album, an artist): 1–64 of `[A-Za-z0-9-]`.
+fn yandex_id(id: &str) -> bool {
+    (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// An album or an artist of Yandex Music.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Shelf {
+    Album,
+    Artist,
+}
+
+impl Shelf {
+    /// What `YMLIST` and `YMOPEN` take.
+    fn argument(self, id: &str) -> Result<String, String> {
+        if !yandex_id(id) {
+            return Err("нет такого списка".into());
+        }
+        Ok(match self {
+            Shelf::Album => format!("album {id}"),
+            Shelf::Artist => format!("artist {id}"),
+        })
+    }
+}
+
 /// A YouTube playlist id (`PL…`, `LL`, `WL`, …): 2–64 of `[A-Za-z0-9_-]`.
 fn playlist_id(id: &str) -> bool {
     (2..=64).contains(&id.len())
@@ -900,6 +1007,17 @@ enum Cmd {
     Ytopenpl {
         id: String,
     },
+    /// These tracks of Yandex Music, in this order.
+    Ymplay {
+        tracks: Vec<String>,
+    },
+    /// All the likes of Yandex Music.
+    Ymlikes,
+    /// An album or an artist of Yandex Music, all of it.
+    Ymopen {
+        of: Shelf,
+        id: String,
+    },
 }
 
 async fn command(bot: &Bot, cmd: Cmd) -> Result<String, String> {
@@ -952,14 +1070,24 @@ async fn command(bot: &Bot, cmd: Cmd) -> Result<String, String> {
         Cmd::Ytplay { .. } => return Err("нечего включать".into()),
         Cmd::Ytopenpl { id } if playlist_id(&id) => ("YTOPENPL", id),
         Cmd::Ytopenpl { .. } => return Err("нет такого плейлиста".into()),
+        Cmd::Ymplay { tracks } if !tracks.is_empty() && tracks.iter().all(|t| yandex_id(t)) => {
+            ("YMPLAYIDS", ids_argument(&tracks))
+        }
+        Cmd::Ymplay { .. } => return Err("нечего включать".into()),
+        Cmd::Ymlikes => ("YMLIKES", String::new()),
+        Cmd::Ymopen { of, id } => ("YMOPEN", of.argument(&id)?),
     };
-    bot.soundiya(name, &argument)
-        .await
-        .map_err(|e| unsupported(&e))
+    bot.soundiya(name, &argument).await.map_err(|e| {
+        if name.starts_with("YM") {
+            yandex_problem(&e)
+        } else {
+            unsupported(&e)
+        }
+    })
 }
 
-/// Ids for `PLAYIDS`, as many as fit the one-line protocol.
-fn ids_argument(ids: &[u64]) -> String {
+/// Ids for `PLAYIDS` and `YMPLAYIDS`, as many as fit the one-line protocol.
+fn ids_argument(ids: &[impl std::fmt::Display]) -> String {
     let mut out = String::new();
     for id in ids.iter().take(QUEUE) {
         let next = if out.is_empty() {
@@ -975,19 +1103,20 @@ fn ids_argument(ids: &[u64]) -> String {
     out
 }
 
-/// The playing track as a like: SoundCloud's track or YouTube's video.
+/// The playing track as a like: SoundCloud's or Yandex Music's track, or YouTube's video.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum LikeOf {
     SoundCloud(u64),
     YouTube(String),
+    Yandex(String),
 }
 
 impl LikeOf {
     fn of(entry: &Entry) -> Option<LikeOf> {
-        match youtube_video(&entry.url) {
-            Some(video) => Some(LikeOf::YouTube(video.to_owned())),
-            None if source(&entry.url) == "youtube" => None,
-            None => (entry.id > 0).then_some(LikeOf::SoundCloud(entry.id)),
+        match source(&entry.url) {
+            "youtube" => youtube_video(&entry.url).map(|v| LikeOf::YouTube(v.to_owned())),
+            "yandex" => yandex_track(&entry.url).map(|t| LikeOf::Yandex(t.to_owned())),
+            _ => (entry.id > 0).then_some(LikeOf::SoundCloud(entry.id)),
         }
     }
     /// What `LIKE` takes.
@@ -995,12 +1124,14 @@ impl LikeOf {
         match self {
             LikeOf::SoundCloud(id) => format!("sc {id}"),
             LikeOf::YouTube(video) => format!("yt {video}"),
+            LikeOf::Yandex(track) => format!("ym {track}"),
         }
     }
     fn key(&self) -> String {
         match self {
             LikeOf::SoundCloud(id) => format!("sc:{id}"),
             LikeOf::YouTube(video) => format!("yt:{video}"),
+            LikeOf::Yandex(track) => format!("ym:{track}"),
         }
     }
     /// The listing of likes with it, and its key in the panel's cache (as `listing` keeps it).
@@ -1008,6 +1139,7 @@ impl LikeOf {
         match self {
             LikeOf::SoundCloud(_) => (List::Likes, "LIKES "),
             LikeOf::YouTube(_) => (List::Ytliked, "YTLIKED "),
+            LikeOf::Yandex(_) => (List::Ymliked, "YMLIKED "),
         }
     }
     /// Whether a listing of likes (the panel's tracks, as JSON) has it.
@@ -1016,6 +1148,7 @@ impl LikeOf {
         tracks.iter().any(|t| match self {
             LikeOf::SoundCloud(id) => source(&t.url) == "soundcloud" && t.id == *id,
             LikeOf::YouTube(video) => youtube_video(&t.url) == Some(video.as_str()),
+            LikeOf::Yandex(track) => yandex_track(&t.url) == Some(track.as_str()),
         })
     }
 }
@@ -1026,10 +1159,17 @@ fn youtube_video(url: &str) -> Option<&str> {
         .filter(|id| video_id(id))
 }
 
+/// The track id of a Yandex Music page: `…/album/1/track/2` or `…/track/2`.
+fn yandex_track(url: &str) -> Option<&str> {
+    let page = url.strip_prefix("https://music.yandex.ru/")?;
+    let (before, id) = page.rsplit_once("track/")?;
+    ((before.is_empty() || before.ends_with('/')) && yandex_id(id)).then_some(id)
+}
+
 /// Whether the playing track is liked: a heart pressed lately, or the listing of likes the
 /// panel keeps. Without that listing, it is asked for in the background (once a minute at
 /// most) and the answer is unknown for now. The listings hold the latest likes only
-/// (SoundCloud: 100), so an older like shows as none.
+/// (SoundCloud: 100, Yandex Music: 200), so an older like shows as none.
 fn liked_now(bot: &Arc<Bot>, state: &crate::soundiya::State) -> Option<bool> {
     let like = LikeOf::of(state.current()?)?;
     let panel = bot.panel();
@@ -1082,6 +1222,7 @@ async fn like(bot: &Bot, on: bool) -> Result<String, String> {
         .await
         .map_err(|e| match &like {
             LikeOf::YouTube(_) => youtube_problem(&e),
+            LikeOf::Yandex(_) => yandex_problem(&e),
             LikeOf::SoundCloud(_) if e.starts_with("not signed in") => {
                 "нужен вход в SoundCloud: soundiya login".to_owned()
             }
@@ -1093,10 +1234,13 @@ async fn like(bot: &Bot, on: bool) -> Result<String, String> {
         .lock()
         .unwrap()
         .insert(like.key(), (Instant::now(), on));
-    panel.cache.lock().unwrap().remove(like.likes().1);
+    let listed = like.likes().1;
+    panel.cache.lock().unwrap().remove(listed);
+    panel.likes_asked.lock().unwrap().remove(listed);
     Ok(match (&like, on) {
         (LikeOf::SoundCloud(_), true) => "♥ в лайках SoundCloud",
         (LikeOf::YouTube(_), true) => "♥ в «Понравившихся» YouTube",
+        (LikeOf::Yandex(_), true) => "♥ в «Мне нравится» Яндекс Музыки",
         (_, false) => "убрано из лайков",
     }
     .to_owned())
@@ -1141,6 +1285,12 @@ enum List {
     Ytplaylist {
         id: String,
     },
+    Ymfind {
+        q: String,
+    },
+    Ymliked,
+    Ymalbums,
+    Ymartists,
 }
 
 async fn listing(bot: &Bot, list: List) -> Result<String, String> {
@@ -1168,6 +1318,11 @@ async fn listing(bot: &Bot, list: List) -> Result<String, String> {
         List::Ytmix { video } if video_id(&video) => ("YTMIX", video, true),
         List::Ytplaylists => ("YTPLAYLISTS", String::new(), true),
         List::Ytplaylist { id } if playlist_id(&id) => ("YTPLAYLIST", id, true),
+        List::Ymfind { q } if !q.trim().is_empty() => ("YMFIND", q, false),
+        List::Ymfind { .. } => return Err("пустой запрос".into()),
+        List::Ymliked => ("YMLIKED", String::new(), true),
+        List::Ymalbums => ("YMALBUMS", String::new(), true),
+        List::Ymartists => ("YMARTISTS", String::new(), true),
         List::Ytmix { .. } | List::Ytplaylist { .. } => return Err("нет такого списка".into()),
     };
     let key = format!("{name} {argument}");
@@ -1181,6 +1336,7 @@ async fn listing(bot: &Bot, list: List) -> Result<String, String> {
     let clean = match name {
         "PLAYLISTS" => clean_playlists(&text)?,
         "YTPLAYLISTS" => clean_youtube_playlists(&text)?,
+        "YMALBUMS" | "YMARTISTS" => clean_yandex_shelf(&text)?,
         _ => clean_tracks(&text)?,
     };
     if cached {
@@ -1202,6 +1358,7 @@ async fn raw_listing(bot: &Bot, name: &str, argument: &str) -> Result<String, St
         .await
         .map_err(|e| match e.as_str() {
             e if name.starts_with("YT") => youtube_problem(e),
+            e if name.starts_with("YM") => yandex_problem(e),
             e if e.starts_with("not signed in") => {
                 "нужен вход в SoundCloud: soundiya login".to_owned()
             }
@@ -1252,6 +1409,36 @@ fn clean_youtube_playlists(text: &str) -> Result<String, String> {
         })
         .collect();
     serde_json::to_string(&lists).map_err(|e| e.to_string())
+}
+
+/// A liked album or artist of Yandex Music, as the page gets it.
+#[derive(Serialize, Deserialize)]
+struct Shelved {
+    id: String,
+    title: String,
+    #[serde(default)]
+    artist: String,
+    /// Tracks in it; 0: not known.
+    #[serde(default)]
+    count: u64,
+    #[serde(default)]
+    art: String,
+}
+
+fn clean_yandex_shelf(text: &str) -> Result<String, String> {
+    let shelf: Vec<Shelved> =
+        serde_json::from_str(text).map_err(|_| "непонятный ответ soundiya".to_owned())?;
+    let shelf: Vec<Shelved> = shelf
+        .into_iter()
+        .filter(|s| yandex_id(&s.id))
+        .map(|s| Shelved {
+            title: unescape(&s.title),
+            artist: unescape(&s.artist),
+            art: safe_art(&s.art),
+            ..s
+        })
+        .collect();
+    serde_json::to_string(&shelf).map_err(|e| e.to_string())
 }
 
 fn clean_playlists(text: &str) -> Result<String, String> {
@@ -1392,7 +1579,7 @@ mod tests {
     }
 
     #[test]
-    fn covers_and_pages_only_from_soundcloud_and_youtube() {
+    fn covers_and_pages_only_from_the_three_sources() {
         assert_eq!(
             safe_art("https://i1.sndcdn.com/artworks-1-large.jpg"),
             "https://i1.sndcdn.com/artworks-1-large.jpg"
@@ -1403,7 +1590,19 @@ mod tests {
         assert_eq!(safe_page(video), video);
         assert_eq!(source(video), "youtube");
         assert_eq!(source("https://soundcloud.com/a/b"), "soundcloud");
+        for cover in [
+            "https://avatars.yandex.net/get-music-content/1/a/400x400",
+            "https://avatars.mds.yandex.net/get-music-content/1/a/400x400",
+        ] {
+            assert_eq!(safe_art(cover), cover);
+        }
+        let track = "https://music.yandex.ru/album/9/track/101";
+        assert_eq!(safe_page(track), track);
+        assert_eq!(source(track), "yandex");
         for bad in [
+            "https://avatars.yandex.net.evil.com/a",
+            "https://x.avatars.yandex.net/a",
+            "https://yandex.net/a",
             "http://i1.sndcdn.com/a.jpg",
             "https://evil.com/a.jpg",
             "https://sndcdn.com.evil.com/a",
@@ -1428,6 +1627,9 @@ mod tests {
             "https://www.youtube.com/channel/x",
             "https://www.youtube.com.evil/watch?v=x",
             "https://www.youtube.com/watch?v=x\"y",
+            "https://music.yandex.ru.evil/track/1",
+            "http://music.yandex.ru/track/1",
+            "https://music.yandex.ru/track/1\"",
         ] {
             assert_eq!(safe_page(bad), "", "{bad}");
         }
@@ -1491,6 +1693,64 @@ mod tests {
     }
 
     #[test]
+    fn yandex_music_is_checked_and_fits_one_line() {
+        assert!(yandex_id("101") && yandex_id("0f3a-b2"));
+        for bad in ["", "1/2", "1,2", "1 2", "1\nNEXT", "../1", &"1".repeat(65)] {
+            assert!(!yandex_id(bad), "{bad}");
+        }
+        for ok in [
+            r#"{"do":"ymplay","tracks":["101","102"]}"#,
+            r#"{"do":"ymlikes"}"#,
+            r#"{"do":"ymopen","of":"album","id":"9"}"#,
+            r#"{"do":"ymopen","of":"artist","id":"7"}"#,
+        ] {
+            assert!(serde_json::from_str::<Cmd>(ok).is_ok(), "{ok}");
+        }
+        assert!(
+            serde_json::from_str::<Cmd>(r#"{"do":"ymopen","of":"playlist","id":"9"}"#).is_err()
+        );
+        for kind in ["ymliked", "ymalbums", "ymartists"] {
+            assert!(
+                serde_json::from_str::<List>(&format!(r#"{{"kind":"{kind}"}}"#)).is_ok(),
+                "{kind}"
+            );
+        }
+        assert_eq!(Shelf::Album.argument("9"), Ok("album 9".into()));
+        assert_eq!(Shelf::Artist.argument("7"), Ok("artist 7".into()));
+        assert!(Shelf::Album.argument("9 8").is_err());
+        // As many ids as fit, however long they are.
+        let long: Vec<String> = (0..9).map(|i| format!("{i}{}", "a".repeat(63))).collect();
+        assert_eq!(ids_argument(&long), long[..4].join(","));
+        let shelf = clean_yandex_shelf(
+            r#"[{"id":"9","title":"A &amp; B","artist":"C","count":3,"art":"https://evil.com/x.jpg","x":1},{"id":"b d","title":"x"},{"id":"7","title":"D"}]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            shelf,
+            r#"[{"id":"9","title":"A & B","artist":"C","count":3,"art":""},{"id":"7","title":"D","artist":"","count":0,"art":""}]"#
+        );
+        for (said, told) in [
+            (
+                "not signed in to Yandex Music (the panel: Подключения)",
+                "нужен вход",
+            ),
+            (
+                "the Yandex sign-in is no longer valid; sign in again",
+                "нужен вход",
+            ),
+            (
+                "Yandex Music gives only a preview: the account needs Plus",
+                "нет подписки Плюс",
+            ),
+            ("unknown command", "обнови её"),
+            ("Yandex Music: HTTP 451 x", "Yandex Music: HTTP 451 x"),
+            ("", ""),
+        ] {
+            assert!(yandex_problem(said).contains(told), "{said}");
+        }
+    }
+
+    #[test]
     fn the_heart_knows_whose_like_the_track_is() {
         let entry = |id: u64, url: &str| Entry {
             id,
@@ -1513,6 +1773,25 @@ mod tests {
             None
         );
         assert_eq!(LikeOf::of(&entry(0, "")), None);
+        for page in [
+            "https://music.yandex.ru/album/9/track/101",
+            "https://music.yandex.ru/track/101",
+        ] {
+            let ym = LikeOf::of(&entry(2251799813685300, page)).unwrap();
+            assert_eq!(
+                (ym.argument(), ym.key()),
+                ("ym 101".into(), "ym:101".into())
+            );
+            let listed = r#"[{"id":5,"artist":"A","title":"T","duration":1,"url":"https://music.yandex.ru/album/8/track/101"}]"#;
+            assert!(ym.listed_in(&clean_tracks(listed).unwrap()));
+        }
+        for page in [
+            "https://music.yandex.ru/album/9",
+            "https://music.yandex.ru/track/",
+            "https://music.yandex.ru/xtrack/1",
+        ] {
+            assert_eq!(LikeOf::of(&entry(5, page)), None, "{page}");
+        }
         let likes = r#"[{"id":42,"artist":"A","title":"T","duration":1,"art":"","url":"https://soundcloud.com/a/t","source":""},
             {"id":9,"artist":"B","title":"V","duration":1,"art":"","url":"https://www.youtube.com/watch?v=dQw4w9WgXcQ","source":""}]"#;
         let cleaned = clean_tracks(likes).unwrap();
