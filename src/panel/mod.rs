@@ -565,6 +565,7 @@ fn page_state(state: &crate::soundiya::State, liked: Option<bool>) -> String {
         "sleep": state.sleep,
         "volume": state.volume,
         "voice": state.voice,
+        "wave": state.wave,
         "signed_in": state.signed_in,
         "queue": queue,
     })
@@ -850,6 +851,31 @@ fn youtube_problem(error: &str) -> String {
 enum YandexAction {
     Login,
     Logout,
+    /// The settings of «Моя волна».
+    Tune {
+        diversity: String,
+        mood: String,
+        language: String,
+    },
+}
+
+/// The settings of «Моя волна», in soundiya's words.
+#[derive(Serialize, Deserialize)]
+struct Wave {
+    diversity: String,
+    mood: String,
+    language: String,
+}
+
+/// Asks soundiya for the wave's settings, or gives it new ones (`YMTUNE`).
+async fn tune(bot: &Bot, argument: &str) -> Result<Wave, String> {
+    let text = bot.soundiya("YMTUNE", argument).await?;
+    serde_json::from_str(&text).map_err(|_| "непонятный ответ soundiya".to_owned())
+}
+
+/// One word of the wave's settings: `calm`, `not-russian`.
+fn setting(word: &str) -> bool {
+    (1..=16).contains(&word.len()) && word.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')
 }
 
 /// The sign-in to Yandex (a code to enter at ya.ru/device) and the sign-out; the likes listed
@@ -858,6 +884,22 @@ async fn yandex_action(bot: &Bot, action: YandexAction) -> Vec<u8> {
     let command = match action {
         YandexAction::Login => "YMLOGIN",
         YandexAction::Logout => "YMLOGOUT",
+        YandexAction::Tune {
+            diversity,
+            mood,
+            language,
+        } => {
+            if ![&diversity, &mood, &language]
+                .into_iter()
+                .all(|w| setting(w))
+            {
+                return error("200 OK", "нет такой настройки");
+            }
+            return match tune(bot, &format!("{diversity} {mood} {language}")).await {
+                Ok(wave) => json("200 OK", &serde_json::json!({ "wave": wave }).to_string()),
+                Err(e) => error("200 OK", &yandex_problem(&e)),
+            };
+        }
     };
     let panel = bot.panel();
     panel
@@ -876,9 +918,15 @@ async fn yandex_action(bot: &Bot, action: YandexAction) -> Vec<u8> {
     yandex_state(bot).await
 }
 
-/// The sign-in as the page gets it (`problem` as in `youtube_state`).
+/// The sign-in as the page gets it (`problem` as in `youtube_state`), and the wave's settings:
+/// none without the sign-in or with a soundiya that has no wave.
 async fn yandex_state(bot: &Bot) -> Vec<u8> {
-    match bot.yandex_status().await {
+    let status = bot.yandex_status().await;
+    let wave = match &status {
+        Ok(s) if s.signed_in => tune(bot, "").await.ok(),
+        _ => None,
+    };
+    match status {
         Ok(s) => json(
             "200 OK",
             &serde_json::json!({
@@ -888,6 +936,7 @@ async fn yandex_state(bot: &Bot) -> Vec<u8> {
                 "url": s.url,
                 "expires_in": s.expires_in,
                 "problem": yandex_problem(&s.error),
+                "wave": wave,
             })
             .to_string(),
         ),
@@ -897,7 +946,7 @@ async fn yandex_state(bot: &Bot) -> Vec<u8> {
 
 fn yandex_problem(error: &str) -> String {
     if error == "unknown command" {
-        "эта версия soundiya не знает Яндекс Музыку — обнови её в «Обновлениях»".to_owned()
+        "эта версия soundiya этого ещё не умеет — обнови её в «Обновлениях»".to_owned()
     } else if error.starts_with("not signed in to Yandex")
         || error.starts_with("the Yandex sign-in is no longer valid")
     {
@@ -918,23 +967,36 @@ fn yandex_id(id: &str) -> bool {
     (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
-/// An album or an artist of Yandex Music.
+/// A playlist of Yandex Music: the owner's number and its own, `77:3`.
+fn yandex_playlist(id: &str) -> bool {
+    let number = |s: &str| (1..=20).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
+    id.split_once(':')
+        .is_some_and(|(owner, kind)| number(owner) && number(kind))
+}
+
+/// An album, an artist or a playlist of Yandex Music.
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Shelf {
     Album,
     Artist,
+    Playlist,
 }
 
 impl Shelf {
     /// What `YMLIST` and `YMOPEN` take.
     fn argument(self, id: &str) -> Result<String, String> {
-        if !yandex_id(id) {
+        let known = match self {
+            Shelf::Playlist => yandex_playlist(id),
+            _ => yandex_id(id),
+        };
+        if !known {
             return Err("нет такого списка".into());
         }
         Ok(match self {
             Shelf::Album => format!("album {id}"),
             Shelf::Artist => format!("artist {id}"),
+            Shelf::Playlist => format!("playlist {id}"),
         })
     }
 }
@@ -1015,16 +1077,21 @@ enum Cmd {
     },
     /// All the likes of Yandex Music.
     Ymlikes,
-    /// An album or an artist of Yandex Music, all of it.
+    /// An album, an artist or a playlist of Yandex Music, all of it.
     Ymopen {
         of: Shelf,
         id: String,
     },
+    /// «Моя волна» of Yandex Music.
+    Ymwave,
+    /// The playing track of Yandex Music: not to be recommended any more, on to the next one.
+    Dislike,
 }
 
 async fn command(bot: &Bot, cmd: Cmd) -> Result<String, String> {
     let (name, argument) = match cmd {
         Cmd::Like { on } => return like(bot, on).await,
+        Cmd::Dislike => return dislike(bot).await,
         Cmd::Toggle => {
             let playing = bot.player().await?.playing();
             (if playing { "PAUSE" } else { "RESUME" }, String::new())
@@ -1078,6 +1145,7 @@ async fn command(bot: &Bot, cmd: Cmd) -> Result<String, String> {
         Cmd::Ymplay { .. } => return Err("нечего включать".into()),
         Cmd::Ymlikes => ("YMLIKES", String::new()),
         Cmd::Ymopen { of, id } => ("YMOPEN", of.argument(&id)?),
+        Cmd::Ymwave => ("YMWAVE", String::new()),
     };
     bot.soundiya(name, &argument).await.map_err(|e| {
         if name.starts_with("YM") {
@@ -1248,6 +1316,24 @@ async fn like(bot: &Bot, on: bool) -> Result<String, String> {
     .to_owned())
 }
 
+/// The crossed heart: Yandex Music stops recommending the playing track and it is skipped.
+async fn dislike(bot: &Bot) -> Result<String, String> {
+    let state = bot.player().await?;
+    let Some(track @ LikeOf::Yandex(_)) = state.current().and_then(LikeOf::of) else {
+        return Err("это умеет только Яндекс Музыка".into());
+    };
+    bot.soundiya_slow("DISLIKE", &track.argument(), READ_WITHIN)
+        .await
+        .map_err(|e| yandex_problem(&e))?;
+    // Whether Yandex took it out of the likes too, its list tells.
+    let panel = bot.panel();
+    panel.liked.lock().unwrap().remove(&track.key());
+    let listed = track.likes().1;
+    panel.cache.lock().unwrap().remove(listed);
+    panel.likes_asked.lock().unwrap().remove(listed);
+    Ok("Яндекс больше не будет это советовать".to_owned())
+}
+
 /// An older soundiya without the panel commands says so plainly.
 fn unsupported(error: &str) -> String {
     if error == "unknown command" {
@@ -1293,6 +1379,7 @@ enum List {
     Ymliked,
     Ymalbums,
     Ymartists,
+    Ymplaylists,
 }
 
 async fn listing(bot: &Bot, list: List) -> Result<String, String> {
@@ -1325,6 +1412,7 @@ async fn listing(bot: &Bot, list: List) -> Result<String, String> {
         List::Ymliked => ("YMLIKED", String::new(), true),
         List::Ymalbums => ("YMALBUMS", String::new(), true),
         List::Ymartists => ("YMARTISTS", String::new(), true),
+        List::Ymplaylists => ("YMPLAYLISTS", String::new(), true),
         List::Ytmix { .. } | List::Ytplaylist { .. } => return Err("нет такого списка".into()),
     };
     let key = format!("{name} {argument}");
@@ -1338,7 +1426,7 @@ async fn listing(bot: &Bot, list: List) -> Result<String, String> {
     let clean = match name {
         "PLAYLISTS" => clean_playlists(&text)?,
         "YTPLAYLISTS" => clean_youtube_playlists(&text)?,
-        "YMALBUMS" | "YMARTISTS" => clean_yandex_shelf(&text)?,
+        "YMALBUMS" | "YMARTISTS" | "YMPLAYLISTS" => clean_yandex_shelf(&text)?,
         _ => clean_tracks(&text)?,
     };
     if cached {
@@ -1413,7 +1501,7 @@ fn clean_youtube_playlists(text: &str) -> Result<String, String> {
     serde_json::to_string(&lists).map_err(|e| e.to_string())
 }
 
-/// A liked album or artist of Yandex Music, as the page gets it.
+/// A liked album or artist of Yandex Music, or a playlist, as the page gets it.
 #[derive(Serialize, Deserialize)]
 struct Shelved {
     id: String,
@@ -1432,7 +1520,7 @@ fn clean_yandex_shelf(text: &str) -> Result<String, String> {
         serde_json::from_str(text).map_err(|_| "непонятный ответ soundiya".to_owned())?;
     let shelf: Vec<Shelved> = shelf
         .into_iter()
-        .filter(|s| yandex_id(&s.id))
+        .filter(|s| yandex_id(&s.id) || yandex_playlist(&s.id))
         .map(|s| Shelved {
             title: unescape(&s.title),
             artist: unescape(&s.artist),
@@ -1705,13 +1793,14 @@ mod tests {
             r#"{"do":"ymlikes"}"#,
             r#"{"do":"ymopen","of":"album","id":"9"}"#,
             r#"{"do":"ymopen","of":"artist","id":"7"}"#,
+            r#"{"do":"ymopen","of":"playlist","id":"77:3"}"#,
+            r#"{"do":"ymwave"}"#,
+            r#"{"do":"dislike"}"#,
         ] {
             assert!(serde_json::from_str::<Cmd>(ok).is_ok(), "{ok}");
         }
-        assert!(
-            serde_json::from_str::<Cmd>(r#"{"do":"ymopen","of":"playlist","id":"9"}"#).is_err()
-        );
-        for kind in ["ymliked", "ymalbums", "ymartists"] {
+        assert!(serde_json::from_str::<Cmd>(r#"{"do":"ymopen","of":"station","id":"9"}"#).is_err());
+        for kind in ["ymliked", "ymalbums", "ymartists", "ymplaylists"] {
             assert!(
                 serde_json::from_str::<List>(&format!(r#"{{"kind":"{kind}"}}"#)).is_ok(),
                 "{kind}"
@@ -1720,6 +1809,15 @@ mod tests {
         assert_eq!(Shelf::Album.argument("9"), Ok("album 9".into()));
         assert_eq!(Shelf::Artist.argument("7"), Ok("artist 7".into()));
         assert!(Shelf::Album.argument("9 8").is_err());
+        assert_eq!(Shelf::Playlist.argument("77:3"), Ok("playlist 77:3".into()));
+        for bad in ["77", "77:", ":3", "7:3:1", "7:3\nNEXT", "a:3"] {
+            assert!(Shelf::Playlist.argument(bad).is_err(), "{bad}");
+        }
+        assert!(Shelf::Album.argument("77:3").is_err());
+        assert!(setting("calm") && setting("not-russian"));
+        for bad in ["", "Calm", "calm any", "calm\nNEXT", "aaaaaaaaaaaaaaaaa"] {
+            assert!(!setting(bad), "{bad}");
+        }
         // As many ids as fit, however long they are.
         let long: Vec<String> = (0..9).map(|i| format!("{i}{}", "a".repeat(63))).collect();
         assert_eq!(ids_argument(&long), long[..4].join(","));

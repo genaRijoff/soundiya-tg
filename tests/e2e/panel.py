@@ -60,6 +60,13 @@ def reply_for(cmd, arg):
     if cmd == "YMLIKED": return json.dumps([YM(200 + i, "Liked %d" % i) for i in range(6)])
     if cmd in ("YMALBUMS", "YMARTISTS"):
         return json.dumps([{"id": str(900 + i), "title": "Shelf %d &amp; co" % i, "artist": "Lantern", "count": 9, "art": "https://evil.example/x.jpg"} for i in range(3)])
+    if cmd == "YMPLAYLISTS":
+        return json.dumps([{"id": "5:1000", "title": "Плейлист дня", "artist": "", "count": 60, "art": "https://avatars.yandex.net/get-music-user-playlist/1/a/400x400"},
+                           {"id": "77:3/..", "title": "x"}])
+    if cmd == "YMTUNE":
+        if arg: ym_wave.update(zip(("diversity", "mood", "language"), arg.split()))
+        return json.dumps(ym_wave)
+    if cmd == "YMWAVE": player["wave"] = True; return "sent"
     if cmd == "YMAUTH": return json.dumps(ym_state)
     if cmd == "YMLOGIN":
         ym_state.update(signed_in=False, plus=None, code="abcd1234", url="https://ya.ru/device", expires_in=300); return json.dumps(ym_state)
@@ -85,6 +92,7 @@ def YT(video, title):
 def YM(i, title):
     return {"id": (1 << 51) + i, "artist": "Lantern", "title": title, "duration": 190,
             "art": "https://avatars.yandex.net/get-music-content/%d/a/400x400" % i, "url": "https://music.yandex.ru/album/9/track/%d" % i}
+ym_wave = {"diversity": "default", "mood": "all", "language": "any"}
 ym_state = {"signed_in": True, "plus": True, "code": "", "url": "", "expires_in": 0, "error": ""}
 yt_state = {"signed_in": True, "name": "", "code": "", "url": "", "expires_in": 0, "error": ""}
 
@@ -322,6 +330,16 @@ try:
           f"liked albums and artists, without a cover from elsewhere ({str(shelf)[:120]})")
     check("ok" in told(do="ymplay", tracks=["101", "102"]) and "ok" in told(do="ymlikes") and "ok" in told(do="ymopen", of="album", id="900")
           and "ok" in told(do="ymopen", of="artist", id="901"), "tracks, all the likes, an album and an artist play")
+    pl = listed("ymplaylists")
+    check([p["id"] for p in pl] == ["5:1000"] and pl[0]["art"].startswith("https://avatars.yandex.net/"), "the playlists of Yandex Music, a bad id left out")
+    check("ok" in told(do="ymopen", of="playlist", id="5:1000") and "ok" in told(do="ymwave"), "a playlist and the wave play")
+    s, _, body = req("GET", "/api/yandex", None, A)
+    check(json.loads(body).get("wave") == {"diversity": "default", "mood": "all", "language": "any"}, f"the wave's settings ({body[:200]})")
+    s, _, body = req("POST", "/api/yandex", {"do": "tune", "diversity": "favorite", "mood": "calm", "language": "any"}, A)
+    check(json.loads(body) == {"wave": {"diversity": "favorite", "mood": "calm", "language": "any"}}, f"new settings ({body[:200]})")
+    s, _, body = req("POST", "/api/yandex", {"do": "tune", "diversity": "favorite", "mood": "calm\nNEXT", "language": "any"}, A)
+    check("error" in json.loads(body), "a setting with a line break is refused")
+    check(wait(lambda: json.loads(req("GET", "/api/state", None, A)[2]).get("wave") is True), "the page knows that the wave plays")
     check("error" in told(do="ymplay", tracks=["101", "x\nNEXT"]) and "error" in told(do="ymopen", of="album", id="9\nNEXT")
           and req("POST", "/api/cmd", {"do": "ymopen", "of": "x", "id": "9"}, A)[0] == 400, "bad ids are refused")
     s, _, body = req("GET", "/api/yandex", None, A); y = json.loads(body) if s == 200 else {}
@@ -408,7 +426,7 @@ try:
                  "YTSUBS", "YTRECS", "YTHISTORY", "YTMIX a0000000001", "YTPLAYLISTS", "YTOPENPL PLcar0"]:
         check(want in got, "→ " + want)
     check(not any("NEXT" in l and l.startswith("YT") for l in got), "nothing smuggled into a YouTube command")
-    for want in ["YMFIND кино NEXT", "YMLIKED", "YMALBUMS", "YMARTISTS", "YMPLAYIDS 101,102", "YMLIKES", "YMOPEN album 900", "YMOPEN artist 901", "YMLOGIN", "YMLOGOUT"]:
+    for want in ["YMFIND кино NEXT", "YMLIKED", "YMALBUMS", "YMARTISTS", "YMPLAYIDS 101,102", "YMLIKES", "YMOPEN album 900", "YMOPEN artist 901", "YMPLAYLISTS", "YMOPEN playlist 5:1000", "YMWAVE", "YMTUNE favorite calm any", "YMLOGIN", "YMLOGOUT"]:
         check(want in got, "→ " + want)
     check(not any("NEXT" in l for l in got if l.startswith("YM") and not l.startswith("YMFIND ")), "nothing smuggled into a Yandex command")
     long = [l for l in got if l.startswith("YTPLAYIDS a0000000000")]
@@ -448,6 +466,11 @@ try:
     check(wait(lambda: liked() is False), "another one does not")
     r = press(True)
     check(r.get("ok") == "♥ в «Мне нравится» Яндекс Музыки" and sent("LIKE ym 777"), "liked by its id")
+    r = json.loads(req("POST", "/api/cmd", {"do": "dislike"}, A)[2])
+    check("не будет" in r.get("ok", "") and sent("DISLIKE ym 777"), f"not to be recommended any more ({r})")
+    player["index"] = 1
+    check(wait(lambda: json.loads(req("GET", "/api/state", None, A)[2]).get("index") == 1), "a track of SoundCloud plays")
+    check("error" in json.loads(req("POST", "/api/cmd", {"do": "dislike"}, A)[2]), "only Yandex Music's tracks are disliked")
     player["queue"], player["index"] = queue, 2
 
     # Logout, then the lock.

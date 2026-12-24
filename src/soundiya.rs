@@ -28,6 +28,9 @@ pub struct State {
     /// A voice message is playing; missing in builds before `VOICE`.
     #[serde(default)]
     pub voice: bool,
+    /// «Моя волна» of Yandex Music plays; missing in builds before it.
+    #[serde(default)]
+    pub wave: bool,
     pub queue: Vec<Entry>,
 }
 

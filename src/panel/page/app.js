@@ -400,6 +400,7 @@ function renderPlayer(s) {
   renderQueue(s);
   renderMini();
   renderLike(s);
+  renderWave();
   markPlaying();
   if (signedIn !== s.signed_in) { signedIn = s.signed_in; renderForYou(); loadMine(); }
   setState($('c-sc'), s.signed_in ? 'Вход выполнен' : 'Без входа', s.signed_in ? true : null);
@@ -538,7 +539,21 @@ function renderLike(s) {
     b.setAttribute('aria-pressed', String(s.liked === true));
     b.title = s.liked === true ? 'Убрать из лайков' : 'Нравится';
   }
+  // «Не нравится»: only Yandex Music listens to it.
+  const two = can && t.source === 'yandex';
+  $('dislikebtn').parentElement.classList.toggle('has-two', two);
+  $('dislikebtn').hidden = !two;
 }
+$('dislikebtn').addEventListener('click', async () => {
+  const b = $('dislikebtn');
+  if (b.disabled) return;
+  b.disabled = true;
+  const r = await run($('actmsg'), 'Говорю Яндексу…', { do: 'dislike' });
+  b.disabled = false;
+  if (r.error) return;
+  show($('actmsg'), r.ok);
+  yaLoaded = 0; if (source === 'ya') loadYandex();
+});
 async function toggleLike(b) {
   if (likeBusy) return;
   const on = b.getAttribute('aria-pressed') !== 'true';
@@ -854,7 +869,7 @@ function shelfNav(box) {
   nav.append(btn('‹', 'Назад', by(-1), 'icon sm'), btn('›', 'Дальше', by(1), 'icon sm'), all);
   head.append(nav);
 }
-['playlistbox', 'ytplbox'].forEach(id => shelfNav($(id)));
+['playlistbox', 'ytplbox', 'yaplbox'].forEach(id => shelfNav($(id)));
 
 // Plays a listing from track `i` on: that track and the ones after it — SoundCloud tracks by
 // id, YouTube videos and Yandex Music's tracks by the id in their link.
@@ -1173,6 +1188,78 @@ $('ytlogin').addEventListener('click', async () => {
 let ya = null;              // the last /api/yandex
 let yaLoaded = 0, yaKind = 'ymliked', yaLoginTimer = null, yaCodeEnds = 0;
 let yaLists = {};           // «Мне нравится» by what is shown: tracks, albums, artists
+
+// «Моя волна»: music without an end, and what kind of it. The settings go to the speaker once
+// the choosing stops; while the wave plays, the next tracks follow them.
+const WAVE = {
+  diversity: ['Характер', { default: 'Любой', favorite: 'Любимое', discover: 'Незнакомое', popular: 'Популярное' }],
+  mood: ['Настроение', { all: 'Любое', active: 'Бодрое', fun: 'Весёлое', calm: 'Спокойное', sad: 'Грустное' }],
+  language: ['Язык', { any: 'Любой', russian: 'Русский', 'not-russian': 'Иностранный' }],
+};
+let waveSet = null, waveTimer = null;
+for (const [name, [title, words]] of Object.entries(WAVE)) {
+  const part = document.createElement('div'), head = document.createElement('b'), row = document.createElement('div');
+  head.textContent = title; row.className = 'opts'; row.setAttribute('role', 'group'); row.setAttribute('aria-label', title);
+  row.append(...Object.entries(words).map(([word, text]) => {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'chip'; b.textContent = text;
+    b.dataset.name = name; b.dataset.word = word;
+    b.onclick = () => tuneWave(name, word);
+    return b;
+  }));
+  part.append(head, row); $('yaset').append(part);
+}
+function renderWave() {
+  const on = !!(player && player.wave), playing = on && player.state === 'playing', b = $('yawaveplay');
+  setIcon(b, playing ? 'pause' : 'play');
+  b.setAttribute('aria-label', playing ? 'Пауза' : on ? 'Продолжить' : 'Включить «Мою волну»');
+  b.title = b.getAttribute('aria-label');
+  if (!waveSet) return;
+  $('yaset').querySelectorAll('button').forEach(c => {
+    const chosen = waveSet[c.dataset.name] === c.dataset.word;
+    c.classList.toggle('on', chosen); c.setAttribute('aria-pressed', String(chosen));
+  });
+  const chosen = Object.entries(WAVE).filter(([name, [, words]]) => waveSet[name] !== Object.keys(words)[0])
+    .map(([name, [, words]]) => (words[waveSet[name]] || '').toLowerCase()).filter(Boolean);
+  $('yawavesum').textContent = cap(chosen.join(' · ')) || 'Любая музыка';
+}
+function tuneWave(name, word) {
+  if (!waveSet || waveSet[name] === word) return;
+  waveSet = { ...waveSet, [name]: word };
+  renderWave();
+  clearTimeout(waveTimer);
+  waveTimer = setTimeout(async () => {
+    waveTimer = null;
+    const r = await api('/api/yandex', { do: 'tune', ...waveSet });
+    if (waveTimer) return; // chosen again meanwhile
+    if (r.error) { if (ya && ya.wave) waveSet = ya.wave; show($('yawavemsg'), cap(r.error), true); }
+    else { ya = { ...ya, wave: r.wave }; waveSet = r.wave; show($('yawavemsg'), player && player.wave ? 'Дальше — по новым настройкам' : ''); }
+    renderWave();
+  }, 700);
+}
+$('yatune').addEventListener('click', () => {
+  const open = $('yaset').hidden;
+  $('yaset').hidden = !open;
+  $('yatune').setAttribute('aria-expanded', String(open));
+  $('yatune').querySelector('.ic').style.display = open ? 'none' : '';
+  $('yatune').querySelector('span').textContent = open ? 'Готово' : 'Настроить';
+});
+$('yawaveplay').addEventListener('click', async () => {
+  const b = $('yawaveplay');
+  if (b.disabled) return;
+  b.disabled = true;
+  if (player && player.wave) await run($('yawavemsg'), '', { do: 'toggle' });
+  else await run($('yawavemsg'), 'Включаю «Мою волну»…', { do: 'ymwave' });
+  b.disabled = false;
+});
+async function loadYandexPlaylists() {
+  const box = $('yaplbox'), row = box.querySelector('.shelf'), none = box.querySelector('.empty');
+  if (!row.children.length) { none.hidden = false; none.textContent = 'Загружаю…'; }
+  const r = await list({ kind: 'ymplaylists' });
+  none.hidden = !r.error && r.length > 0;
+  none.textContent = !r.error ? 'Плейлистов пока нет' : r.error.startsWith('эта версия') ? cap(r.error) : 'Яндекс это не отдал: ' + r.error;
+  row.replaceChildren(...(r.error ? [] : r).map(p => card(p.art, p.title, p.count ? plural(p.count, 'трек', 'трека', 'треков') : '',
+    () => run(box.querySelector('.msg'), 'Включаю «' + p.title + '»…', { do: 'ymopen', of: 'playlist', id: p.id }))));
+}
 const YA_EMPTY = { ymliked: 'Лайков пока нет', ymalbums: 'Альбомов пока нет', ymartists: 'Артистов пока нет' };
 function openShelf(of) {
   return (items, i, el) => run(el, 'Включаю «' + items[i].title + '»…', { do: 'ymopen', of, id: items[i].ref });
@@ -1194,10 +1281,14 @@ async function loadYandex() {
     const status = await api('/api/yandex');
     if (status.error) { yaLoaded = 0; ya = null; } else ya = status;
     const [why, enter] = $('yaout').children;
-    why.textContent = status.error ? cap(status.error) : 'Поиск и «Мне нравится» появятся после входа в Яндекс. Нужна подписка Плюс.';
+    why.textContent = status.error ? cap(status.error) : 'Волна, «Мне нравится» и плейлисты появятся после входа в Яндекс. Нужна подписка Плюс.';
     enter.hidden = !!status.error;
     $('yaout').hidden = !!(ya && ya.signed_in);
-    $('yalikesbox').hidden = !(ya && ya.signed_in);
+    $('yalikesbox').hidden = $('yaplbox').hidden = !(ya && ya.signed_in);
+    // A soundiya without the wave: no card; the playlists say what to do.
+    $('yawave').hidden = !(ya && ya.signed_in && ya.wave);
+    if (ya && ya.wave && !waveTimer) { waveSet = ya.wave; renderWave(); }
+    if (ya && ya.signed_in) loadYandexPlaylists();
     choose($('yakinds'), b => b.dataset.kind === yaKind);
   }
   if (!ya || !ya.signed_in) return;

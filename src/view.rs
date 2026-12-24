@@ -253,6 +253,7 @@ mod tests {
             signed_in: true,
             volume: None,
             voice: false,
+            wave: false,
             queue: (1..=tracks)
                 .map(|i| Entry {
                     id: i as u64,
